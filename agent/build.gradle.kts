@@ -28,13 +28,30 @@ android {
     }
 
     testOptions {
+        // android.util.Log is a stub on the JVM; let it return defaults instead of throwing.
+        unitTests.isReturnDefaultValues = true
         unitTests.all {
             // Tests read gradle.properties to check the version reached the code.
             it.systemProperty("fishAgent.versionFile", rootProject.file("gradle.properties").path)
+            // The conformance fixtures shared with the other SDKs, copied by scripts/sync-fixtures.sh.
+            it.systemProperty("fishAgent.fixtures", file("src/test/resources/fixtures").path)
+            it.inputs.dir(file("src/test/resources/fixtures"))
         }
     }
 }
 
+kotlin {
+    // Every public declaration must say so: nothing becomes API by accident.
+    explicitApi()
+}
+
 dependencies {
+    // Flows are part of the public API.
+    api(libs.coroutines.core)
+    implementation(libs.coroutines.android)
+    // Never in the public API: apps must not need this library to call the SDK.
+    implementation(libs.serialization.json)
+
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
 }
