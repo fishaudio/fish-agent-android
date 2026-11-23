@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The call notification takes its icon from the app. -->
+    <application android:icon="@android:drawable/sym_call_outgoing">
+        <activity
+            android:name="com.fishaudio.agent.ForegroundActivity"
+            android:exported="false" />
+    </application>
+</manifest>

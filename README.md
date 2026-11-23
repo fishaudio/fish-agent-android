@@ -44,6 +44,28 @@ The tests run on the JVM. They include:
 - **Conformance fixtures** (`core/src/test/resources/fixtures`), the test cases every Fish Agent SDK runs. They are written in [fish-agent-sdk](https://github.com/fishaudio/fish-agent-sdk/tree/main/packages/protocol/fixtures) and copied here; do not edit the copy. `scripts/sync-fixtures.sh` replaces it, and a weekly job opens a pull request when the copy is behind.
 - **Recordings** (`core/src/test/resources/livekit-recordings`), event sequences from real calls that the transport tests replay.
 
+**Tests on a device** run on an Android emulator in CI ([`device-tests.yml`](.github/workflows/device-tests.yml)), on Android 7.0 and 16. They cover what the JVM tests cannot.
+
+- [`core/src/androidTest`](core/src/androidTest) runs the SDK against the real system. It reads the merged manifest, puts the call service in the foreground, and fails a start with the real LiveKit room.
+- [`example/device-tests`](example/device-tests) drives the example app through `adb`, in its debug and its minified release build. `smoke.test.mjs` needs no backend. `calls.test.mjs` makes real calls with a production agent, which are billed, so it only runs where `FISH_API_KEY` and `FISH_AGENT_ID` are set (repository secrets in CI) and skips everywhere else.
+
+Every pull request runs them. The real calls run only when the pull request changes the SDK, the example or the build. To run all of them on a branch and read the result:
+
+```sh
+gh workflow run device-tests.yml --ref my-branch
+gh run watch "$(gh run list --workflow device-tests.yml --branch my-branch --limit 1 --json databaseId --jq '.[0].databaseId')"
+```
+
+Each job uploads its test report and the app's log as an artifact (`gh run download`).
+
+With an emulator running on your machine:
+
+```sh
+./gradlew :core:connectedDebugAndroidTest
+(cd example && ./gradlew :app:assembleDebug :app:assembleRelease -PfishAgent.automation=true)
+node --test example/device-tests/smoke.test.mjs
+```
+
 **The public API is recorded** in [`core/api/core.api`](core/api/core.api), and `./gradlew :core:apiCheck` (part of CI) fails when the code and the file differ. After a deliberate change to the API, run `./gradlew :core:apiDump` and commit the file, so the change shows in the pull request. Removing or changing something in that file breaks apps that use the SDK.
 
 These rules keep additions from breaking them too.

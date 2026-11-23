@@ -1,0 +1,234 @@
+name: Device tests
+
+# Tests on an Android emulator. Run them on any branch with
+#   gh workflow run device-tests.yml --ref <branch>
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EMULATOR_OPTIONS: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+  NODE_TEST: node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit
+
+jobs:
+  # The SDK's instrumented tests (core/src/androidTest).
+  core:
+    name: core (API ${{ matrix.api }})
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Android the SDK supports and the one it targets.
+        include:
+          - api: 36
+            run: ./gradlew :core:connectedDebugAndroidTest
+          # Gradle streams the APK to the device, which never finishes on
+          # this emulator. So adb installs it without streaming and runs the
+          # same tests.
+          - api: 24
+            run: |
+              timeout 90 adb install --no-streaming -g "$TEST_APK" || timeout 90 adb install --no-streaming -g "$TEST_APK"
+              mkdir -p core/build/outputs/androidTest-results
+              timeout 600 adb shell am instrument -w com.fishaudio.agent.test/androidx.test.runner.AndroidJUnitRunner | tee core/build/outputs/androidTest-results/instrument.txt
+              adb logcat -d -t 5000 > core/build/outputs/androidTest-results/logcat.txt
+              grep -q '^OK (' core/build/outputs/androidTest-results/instrument.txt
+    env:
+      TEST_APK: core/build/outputs/apk/androidTest/debug/core-debug-androidTest.apk
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the tests
+        run: ./gradlew :core:assembleDebugAndroidTest
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the tests on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: ${{ matrix.api < 28 && 'default' || 'google_apis' }}
+          emulator-options: ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: true
+          script: ${{ matrix.run }}
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: core-api-${{ matrix.api }}
+          path: |
+            core/build/reports/androidTests
+            core/build/outputs/androidTest-results
+          retention-days: 14
+
+  # The example app, both builds, with no backend (example/device-tests/smoke.test.mjs).
+  example:
+    name: example (API ${{ matrix.api }})
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24, 36]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the example, debug and minified release
+        working-directory: example
+        run: ./gradlew :app:assembleDebug :app:assembleRelease -PfishAgent.automation=true
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the tests on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: ${{ matrix.api < 28 && 'default' || 'google_apis' }}
+          emulator-options: ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: true
+          script: |
+            mkdir -p example/device-tests/build
+            $NODE_TEST --test-reporter-destination=example/device-tests/build/smoke.xml example/device-tests/smoke.test.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: example-api-${{ matrix.api }}
+          path: example/device-tests/build
+          retention-days: 14
+
+  # Real calls cost money, so a pull request only makes them when it touches
+  # what a call depends on. Without the two secrets (a pull request from a
+  # fork has none) nothing runs either.
+  calls-gate:
+    name: calls (whether to run)
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_SECRETS: ${{ secrets.FISH_API_KEY != '' && secrets.FISH_AGENT_ID != '' }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$HAS_SECRETS" != "true" ]; then
+            echo "No real calls, the secrets FISH_API_KEY and FISH_AGENT_ID are not available to this run." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -n "$PULL_REQUEST" ]; then
+            files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST/files" --paginate --jq '.[].filename')
+            if ! echo "$files" | grep -qE '^(core/|example/|gradle/|[^/]+\.gradle\.kts$|gradle\.properties$|\.github/workflows/device-tests\.yml$)'; then
+              echo "No real calls, this pull request changes nothing a call depends on." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+  # Real calls with a production agent (example/device-tests/calls.test.mjs).
+  calls:
+    needs: calls-gate
+    if: needs.calls-gate.outputs.run == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the example, debug and minified release
+        working-directory: example
+        run: ./gradlew :app:assembleDebug :app:assembleRelease -PfishAgent.automation=true
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the tests on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          FISH_AGENT_ID: ${{ secrets.FISH_AGENT_ID }}
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          emulator-options: ${{ env.EMULATOR_OPTIONS }}
+          disable-animations: true
+          script: |
+            mkdir -p example/device-tests/build
+            $NODE_TEST --test-reporter-destination=example/device-tests/build/calls.xml example/device-tests/calls.test.mjs
+
+      # The log is public once the repository is. A session's join token is a
+      # JWT, and nothing shaped like one may leave the runner.
+      - name: Check the artifact for tokens
+        if: ${{ !cancelled() }}
+        env:
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+        run: |
+          cd example/device-tests/build
+          if grep -rEq 'eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.' . || grep -rFq "$FISH_API_KEY" .; then
+            rm -rf ./*
+            echo "::error::The test output held a token or the API key. Nothing was uploaded."
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: calls
+          path: example/device-tests/build
+          retention-days: 14
