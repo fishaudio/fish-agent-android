@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test
+        run: ./gradlew :agent:testDebugUnitTest
+
+      - name: Lint
+        run: ./gradlew :agent:lintDebug
+
+      - name: Build the release library
+        run: ./gradlew :agent:assembleRelease
+
+      # What a release would upload, unsigned.
+      - name: Build the Maven artifacts
+        run: ./gradlew :agent:publishAllPublicationsToStagingRepository
+
+      # The example is minified with R8, so this also checks that the SDK
+      # needs no extra rules in an app.
+      - name: Build the example app
+        working-directory: example
+        run: ./gradlew :app:assembleRelease
