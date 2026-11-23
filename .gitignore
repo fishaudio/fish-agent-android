@@ -1,0 +1,14 @@
+.DS_Store
+
+# Gradle and Android
+.gradle/
+build/
+local.properties
+.kotlin/
+.idea/
+*.iml
+
+# The example backend's key
+.env
+.env.*
+!.env.example
