@@ -27,6 +27,10 @@ jobs:
       - name: Lint
         run: ./gradlew :core:lintDebug
 
+      # Fails when the public API differs from core/api/core.api.
+      - name: Check the public API
+        run: ./gradlew :core:apiCheck
+
       - name: Build the release library
         run: ./gradlew :core:assembleRelease
 

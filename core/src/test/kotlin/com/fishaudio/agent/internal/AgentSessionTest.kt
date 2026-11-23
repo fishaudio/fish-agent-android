@@ -109,7 +109,7 @@ class AgentSessionTest {
     @Test
     fun `a start without the microphone begins muted and tells the transport`() = runTest {
         val harness = SessionHarness(this)
-        val session = harness.start(SessionOptions(microphone = false))
+        val session = harness.start(SessionOptions { microphone = false })
         assertTrue(session.micMuted)
         assertFalse(harness.transport.connectOptions!!.microphone)
     }
@@ -275,14 +275,14 @@ class AgentSessionTest {
     fun `answers at the deadline even when the handler ignores cancellation`() = runTest {
         val harness = SessionHarness(this)
         harness.start(
-            SessionOptions(
+            SessionOptions {
                 clientTools = mapOf(
                     "stubborn" to ClientToolHandler { _, _ ->
                         withContext(NonCancellable) { delay(60_000) }
                         "too late"
                     },
-                ),
-            ),
+                )
+            },
         )
         harness.takeEvents()
         harness.transport.agent(toolCall("stubborn", timeoutMs = 2_000))
@@ -304,11 +304,11 @@ class AgentSessionTest {
     fun `a handler's own cancellation is a tool failure, not the end of the dispatch`() = runTest {
         val harness = SessionHarness(this)
         harness.start(
-            SessionOptions(
+            SessionOptions {
                 clientTools = mapOf(
                     "gives_up" to ClientToolHandler { _, _ -> kotlinx.coroutines.withTimeout(100) { awaitCancellation() } },
-                ),
-            ),
+                )
+            },
         )
         harness.takeEvents()
         harness.transport.agent(toolCall("gives_up"))
@@ -324,7 +324,7 @@ class AgentSessionTest {
     @Test
     fun `replaces a result that is not JSON with an error result`() = runTest {
         val harness = SessionHarness(this)
-        harness.start(SessionOptions(clientTools = mapOf("bad" to ClientToolHandler { _, _ -> Any() })))
+        harness.start(SessionOptions { clientTools = mapOf("bad" to ClientToolHandler { _, _ -> Any() }) })
         harness.takeEvents()
         harness.transport.agent(toolCall("bad"))
         harness.settle()
@@ -338,7 +338,7 @@ class AgentSessionTest {
     @Test
     fun `trades a result that could not be delivered for an error result`() = runTest {
         val harness = SessionHarness(this)
-        harness.start(SessionOptions(clientTools = mapOf("tool" to ClientToolHandler { _, _ -> "value" })))
+        harness.start(SessionOptions { clientTools = mapOf("tool" to ClientToolHandler { _, _ -> "value" }) })
         harness.takeEvents()
         harness.transport.sendFailures = 1
         harness.transport.agent(toolCall("tool"))
@@ -352,7 +352,7 @@ class AgentSessionTest {
     @Test
     fun `does not loop when the error result cannot be delivered either`() = runTest {
         val harness = SessionHarness(this)
-        harness.start(SessionOptions(clientTools = mapOf("tool" to ClientToolHandler { _, _ -> "value" })))
+        harness.start(SessionOptions { clientTools = mapOf("tool" to ClientToolHandler { _, _ -> "value" }) })
         harness.takeEvents()
         harness.transport.sendFailures = 5
         harness.transport.agent(toolCall("tool"))
@@ -367,7 +367,7 @@ class AgentSessionTest {
         val harness = SessionHarness(this)
         var cancelled = false
         harness.start(
-            SessionOptions(
+            SessionOptions {
                 clientTools = mapOf(
                     "slow" to ClientToolHandler { _, _ ->
                         try {
@@ -376,8 +376,8 @@ class AgentSessionTest {
                             cancelled = true
                         }
                     },
-                ),
-            ),
+                )
+            },
         )
         harness.transport.agent(toolCall("slow"))
         harness.settle()
@@ -391,7 +391,7 @@ class AgentSessionTest {
     @Test
     fun `a tool call without a call id is dropped`() = runTest {
         val harness = SessionHarness(this)
-        harness.start(SessionOptions(clientTools = mapOf("tool" to ClientToolHandler { _, _ -> "value" })))
+        harness.start(SessionOptions { clientTools = mapOf("tool" to ClientToolHandler { _, _ -> "value" }) })
         harness.takeEvents()
         harness.transport.agent(
             buildJsonObject {

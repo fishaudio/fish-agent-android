@@ -50,7 +50,7 @@ import kotlinx.coroutines.withContext
 class CallViewModel(application: Application) : AndroidViewModel(application) {
     val conversation = Conversation(
         context = application,
-        defaults = SessionOptions(
+        defaults = SessionOptions {
             // Tools the agent can call in the app. Configure a client tool
             // with the same name on the agent for it to be used.
             clientTools = mapOf(
@@ -62,9 +62,11 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
                         "sdk" to Build.VERSION.SDK_INT,
                     )
                 },
-            ),
-        ),
-        mobile = MobileOptions(callNotification = CallNotification(title = "Fish Agent call in progress")),
+            )
+        },
+        mobile = MobileOptions {
+            callNotification = CallNotification { title = "Fish Agent call in progress" }
+        },
     )
 
     /** The screen is gone for good: end the call, if any, and stop the call service. */
@@ -115,7 +117,7 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 val token = fetchSessionToken()
-                conversation.startSession(SessionAuth.Token(token)) { it.copy(microphone = microphone) }
+                conversation.startSession(SessionAuth.Token(token)) { this.microphone = microphone }
             } catch (_: ConversationStartCancelledException) {
                 // Hung up while the call was starting. Nothing to show.
             } catch (error: FishAgentError) {
@@ -140,7 +142,10 @@ class MainActivity : ComponentActivity() {
                     showError("The microphone permission is needed for a voice call.")
                     return@launch
                 }
-                conversation.startSession(SessionAuth.AgentId(agentId)) { it.copy(serverUrl = serverUrl, origin = origin) }
+                conversation.startSession(SessionAuth.AgentId(agentId)) {
+                    this.serverUrl = serverUrl
+                    this.origin = origin
+                }
             } catch (_: ConversationStartCancelledException) {
             } catch (error: FishAgentError) {
                 showError("${error.code.wireValue}: ${error.message}")

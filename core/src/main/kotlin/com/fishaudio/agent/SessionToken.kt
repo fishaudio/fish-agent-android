@@ -13,7 +13,7 @@ import kotlinx.serialization.json.intOrNull
  * not know fails the start with [FishAgentErrorCode.UNSUPPORTED_TRANSPORT],
  * which tells the user to upgrade, instead of failing to parse.
  */
-public class SessionToken(
+public class SessionToken internal constructor(
     public val transport: String,
     public val sessionId: String,
     /** The deadline to join, in ISO 8601. Not the length of the call. */

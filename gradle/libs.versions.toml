@@ -2,6 +2,7 @@
 activity = "1.9.3"
 # AGP 9 compiles Kotlin itself; there is no separate Kotlin Android plugin to apply.
 agp = "9.2.1"
+api-validator = "0.18.1"
 coroutines = "1.10.2"
 junit = "4.13.2"
 # The version the transport was recorded and tested against. An app can use a newer 2.x.
@@ -20,5 +21,6 @@ livekit = { module = "io.livekit:livekit-android", version.ref = "livekit" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 
 [plugins]
+api-validator = { id = "org.jetbrains.kotlinx.binary-compatibility-validator", version.ref = "api-validator" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 maven-publish = { id = "com.vanniktech.maven.publish", version.ref = "maven-publish" }

@@ -186,8 +186,8 @@ class ConversationTest {
 
     @Test
     fun `per-call options adjust the defaults`() = runTest {
-        val (conversation, environment) = conversation(defaults = SessionOptions(microphone = true))
-        conversation.startSession(auth) { it.copy(microphone = false) }
+        val (conversation, environment) = conversation(defaults = SessionOptions { microphone = true })
+        conversation.startSession(auth) { microphone = false }
         assertFalse(environment.transport.connectOptions!!.microphone)
         assertTrue(conversation.micMuted.value)
     }
@@ -198,7 +198,7 @@ class ConversationTest {
     fun `a call without the microphone runs no service until the first unmute`() = runTest {
         val environment = FakeEnvironment(this)
         environment.microphoneGranted = false
-        val (conversation, _) = conversation(environment, defaults = SessionOptions(microphone = false))
+        val (conversation, _) = conversation(environment, defaults = SessionOptions { microphone = false })
         // No permission needed for a call that does not capture.
         conversation.startSession(auth)
         assertEquals(0, environment.serviceStarts)
@@ -223,7 +223,7 @@ class ConversationTest {
 
     @Test
     fun `no service runs when the call notification is turned off`() = runTest {
-        val (conversation, environment) = conversation(mobile = MobileOptions(callNotification = null))
+        val (conversation, environment) = conversation(mobile = MobileOptions { callNotification = null })
         conversation.startSession(auth)
         assertEquals(0, environment.serviceStarts)
         conversation.endSession()
@@ -243,8 +243,8 @@ class ConversationTest {
 
     @Test
     fun `the custom notification reaches the service`() = runTest {
-        val notification = CallNotification(title = "Talking to support", text = "Tap to return")
-        val (conversation, environment) = conversation(mobile = MobileOptions(callNotification = notification))
+        val notification = CallNotification { title = "Talking to support"; text = "Tap to return" }
+        val (conversation, environment) = conversation(mobile = MobileOptions { callNotification = notification })
         conversation.startSession(auth)
         assertEquals(listOf(notification), environment.notifications)
     }
@@ -479,7 +479,7 @@ class ConversationTest {
 
     @Test
     fun `the audio route applies to the call and is kept for the next one`() = runTest {
-        val (conversation, environment) = conversation(mobile = MobileOptions(audioOutput = AudioOutputRoute.SPEAKER))
+        val (conversation, environment) = conversation(mobile = MobileOptions { audioOutput = AudioOutputRoute.SPEAKER })
         assertEquals(AudioOutputRoute.SPEAKER, conversation.audioOutput.value)
         conversation.setAudioOutput(AudioOutputRoute.EARPIECE)
         runCurrent()
@@ -503,7 +503,7 @@ class ConversationTest {
     @Test
     fun `a tool registered on the conversation serves this call and later ones`() = runTest {
         val (conversation, environment) = conversation(
-            defaults = SessionOptions(clientTools = mapOf("from_defaults" to ClientToolHandler { _, _ -> "defaults" })),
+            defaults = SessionOptions { clientTools = mapOf("from_defaults" to ClientToolHandler { _, _ -> "defaults" }) },
         )
         fun call(tool: String): JsonObject = buildJsonObject {
             put("type", "client_tool.call")
@@ -524,7 +524,7 @@ class ConversationTest {
         assertEquals(listOf("registered", "defaults"), results(environment.transport))
 
         conversation.endSession()
-        conversation.startSession(auth) { it.copy(clientTools = mapOf("registered" to ClientToolHandler { _, _ -> "per call" })) }
+        conversation.startSession(auth) { clientTools = mapOf("registered" to ClientToolHandler { _, _ -> "per call" }) }
         environment.transport.agent(call("registered"))
         environment.transport.agent(call("from_defaults"))
         runCurrent()

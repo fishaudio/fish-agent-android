@@ -43,7 +43,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Test
-        run: ./gradlew :core:testDebugUnitTest :core:lintDebug
+        run: ./gradlew :core:testDebugUnitTest :core:lintDebug :core:apiCheck
 
       - name: Publish to Maven Central
         env:

@@ -62,7 +62,7 @@ public enum class FishAgentErrorStage(public val wireValue: String) {
 }
 
 /** Every failure the SDK reports, thrown from calls or delivered as [ConversationEvent.Error]. */
-public class FishAgentError(
+public class FishAgentError internal constructor(
     public val code: FishAgentErrorCode,
     message: String,
     /** HTTP status of the failing session request, when the error came from there. */

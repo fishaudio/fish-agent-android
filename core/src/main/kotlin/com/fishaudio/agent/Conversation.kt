@@ -140,17 +140,18 @@ public class Conversation internal constructor(
      * conversation, not to the caller: cancelling the calling coroutine stops
      * the wait, not the call. Use [endSession] to hang up.
      *
-     * @param configure adjusts [SessionOptions] for this call, starting from the conversation's defaults.
+     * @param configure adjusts [SessionOptions] for this call, starting from the conversation's defaults:
+     * `startSession(auth) { microphone = false }`.
      * @throws FishAgentError when the call cannot be set up. [status] goes back to `IDLE`.
      * @throws ConversationStartCancelledException when [endSession] ran while this was starting.
      * @throws IllegalStateException when another `Conversation` has a call in progress, or after [close].
      */
     public suspend fun startSession(
         auth: SessionAuth,
-        configure: (SessionOptions) -> SessionOptions = { it },
+        configure: SessionOptions.Builder.() -> Unit = {},
     ): String = withContext(dispatcher) { beginStart(auth, configure) }.await()
 
-    private fun beginStart(auth: SessionAuth, configure: (SessionOptions) -> SessionOptions): Deferred<String> {
+    private fun beginStart(auth: SessionAuth, configure: SessionOptions.Builder.() -> Unit): Deferred<String> {
         check(!closed) { "This Conversation is closed" }
         liveSession?.let { return CompletableDeferred(it.sessionId) }
         val previous = starting
@@ -158,9 +159,8 @@ public class Conversation internal constructor(
         check(CallSlot.claim(this)) {
             "Another Conversation has a call in progress. Only one call can run in an app at a time."
         }
-        val configured = configure(defaults)
         // Tools registered on the conversation apply to every call; the per-call options win.
-        val options = configured.copy(clientTools = tools + configured.clientTools)
+        val options = defaults.toBuilder().apply(configure).apply { clientTools = tools + clientTools }.build()
 
         val pending = PendingStart()
         starting = pending

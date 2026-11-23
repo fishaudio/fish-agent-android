@@ -471,7 +471,7 @@ class LiveKitTransportTest {
         assertTrue("mic true" in withMic.room.commands)
 
         val withoutMic = StackHarness(this)
-        withoutMic.start(SessionOptions(microphone = false))
+        withoutMic.start(SessionOptions { microphone = false })
         assertFalse(withoutMic.room.commands.any { it.startsWith("mic ") })
         withoutMic.session.setMicMuted(false)
         assertEquals("mic true", withoutMic.room.commands.last())

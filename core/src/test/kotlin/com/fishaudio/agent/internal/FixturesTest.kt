@@ -181,32 +181,32 @@ class FixturesTest {
         )
         val overrides = json["overrides"]?.jsonObject?.let { o ->
             onlyKeys(o, where, "first_message", "first_message_prompt", "system_prompt", "voice_id", "language", "asr")
-            SessionOverrides(
-                firstMessage = o.string("first_message"),
-                firstMessagePrompt = o.string("first_message_prompt"),
-                systemPrompt = o.string("system_prompt"),
-                voiceId = o.string("voice_id"),
-                language = o.string("language"),
-                asrModel = (o["asr"] as? JsonObject)?.string("model"),
-            )
+            SessionOverrides {
+                firstMessage = o.string("first_message")
+                firstMessagePrompt = o.string("first_message_prompt")
+                systemPrompt = o.string("system_prompt")
+                voiceId = o.string("voice_id")
+                language = o.string("language")
+                asrModel = (o["asr"] as? JsonObject)?.string("model")
+            }
         }
         val context = json["context"]?.jsonObject?.let { c ->
             onlyKeys(c, where, "currentTime")
-            SessionContext(currentTime = c.boolean("currentTime"))
+            SessionContext { currentTime = c.boolean("currentTime") }
         }
         @Suppress("UNCHECKED_CAST")
-        return SessionOptions(
-            origin = json.string("origin"),
-            serverUrl = json.string("serverUrl"),
-            language = json.string("language"),
-            timezone = json.string("timezone"),
-            context = context,
-            overrides = overrides,
-            dynamicVariables = json["dynamicVariables"]?.jsonObject?.let { JsonValues.fromObject(it) as Map<String, Any> },
-            endUserId = json.string("endUserId"),
-            metadata = json["metadata"]?.jsonObject?.let(JsonValues::fromObject),
-            toolEvents = json.boolean("toolEvents"),
-        )
+        return SessionOptions {
+            origin = json.string("origin")
+            serverUrl = json.string("serverUrl")
+            language = json.string("language")
+            timezone = json.string("timezone")
+            this.context = context
+            this.overrides = overrides
+            dynamicVariables = json["dynamicVariables"]?.jsonObject?.let { JsonValues.fromObject(it) as Map<String, Any> }
+            endUserId = json.string("endUserId")
+            metadata = json["metadata"]?.jsonObject?.let(JsonValues::fromObject)
+            toolEvents = json.boolean("toolEvents")
+        }
     }
 
     @Test
@@ -257,7 +257,7 @@ class FixturesTest {
         }
 
         val failure = runCatching {
-            resolver(http).resolve(SessionAuth.AgentId("agent-1"), SessionOptions(origin = options.string("origin")))
+            resolver(http).resolve(SessionAuth.AgentId("agent-1"), SessionOptions { origin = options.string("origin") })
         }.exceptionOrNull()
 
         assertTrue("expected a FishAgentError, got $failure", failure is FishAgentError)
@@ -315,10 +315,10 @@ class FixturesTest {
         val expectMs = case.json.getValue("expectMs").jsonPrimitive.long
         val harness = SessionHarness(this)
         harness.start(
-            SessionOptions(
-                clientTools = mapOf("slow_tool" to ClientToolHandler { _, _ -> awaitCancellation() }),
-                clientToolTimeoutMs = case.json.getValue("fallbackMs").jsonPrimitive.long,
-            ),
+            SessionOptions {
+                clientTools = mapOf("slow_tool" to ClientToolHandler { _, _ -> awaitCancellation() })
+                clientToolTimeoutMs = case.json.getValue("fallbackMs").jsonPrimitive.long
+            },
         )
         harness.transport.agent(
             buildJsonObject {
@@ -395,9 +395,9 @@ class FixturesTest {
         val handler = handlerFor(case.obj("handler"), case.where)
         val harness = SessionHarness(this)
         harness.start(
-            SessionOptions(
-                clientTools = handler?.let { mapOf(call.getValue("toolName").jsonPrimitive.content to it) } ?: emptyMap(),
-            ),
+            SessionOptions {
+                clientTools = handler?.let { mapOf(call.getValue("toolName").jsonPrimitive.content to it) } ?: emptyMap()
+            },
         )
         harness.takeEvents()
 

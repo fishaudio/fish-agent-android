@@ -1,8 +1,13 @@
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
+import kotlinx.validation.KotlinApiBuildTask
+import kotlinx.validation.KotlinApiCompareTask
+import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.maven.publish)
+    alias(libs.plugins.api.validator)
 }
 
 // The version lives in gradle.properties at the repository root.
@@ -62,6 +67,39 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
 }
+
+// The public API, written to api/core.api and compared on every `check`.
+// After a deliberate API change, run `./gradlew :core:apiDump` and commit the file.
+//
+// The validator plugin does not see Kotlin compiled by AGP itself (it looks
+// for the separate Kotlin Android plugin), so its tasks are wired by hand.
+dependencies {
+    // What the validator's worker reads Kotlin metadata with. The plugin adds it
+    // only when it finds a Kotlin plugin; match the compiler AGP brings.
+    "bcv-rt-jvm-cp"("org.jetbrains.kotlin:kotlin-metadata-jvm:${getKotlinPluginVersion()}")
+}
+
+val apiBuild = tasks.register<KotlinApiBuildTask>("apiBuild") {
+    inputClassesDirs.from(tasks.named<KotlinCompile>("compileReleaseKotlin").flatMap { it.destinationDirectory })
+    outputApiFile.set(layout.buildDirectory.file("api/core.api"))
+    runtimeClasspath.from(configurations.named("bcv-rt-jvm-cp-resolver"))
+}
+
+tasks.register<Copy>("apiDump") {
+    description = "Writes the current public API to api/core.api."
+    group = "verification"
+    from(apiBuild.flatMap { it.outputApiFile })
+    into(layout.projectDirectory.dir("api"))
+}
+
+val apiCheck = tasks.register<KotlinApiCompareTask>("apiCheck") {
+    description = "Fails when the public API differs from api/core.api."
+    group = "verification"
+    projectApiFile.set(layout.projectDirectory.file("api/core.api"))
+    generatedApiFile.set(apiBuild.flatMap { it.outputApiFile })
+}
+
+tasks.named("check") { dependsOn(apiCheck) }
 
 // Publishing to Maven Central. See RELEASING.md.
 //

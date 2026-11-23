@@ -1,5 +1,7 @@
 package com.fishaudio.agent
 
+import java.util.Objects
+
 /** Where a conversation is in its life. `IDLE` is before the first call and after a failed start. */
 public enum class ConversationStatus {
     IDLE,
@@ -79,68 +81,178 @@ public class ToolCallSource(public val value: String) {
 }
 
 /** One transcript segment. [text] is the whole segment so far and is refined in place. */
-public data class TranscriptSegment(
-    val segmentId: String,
-    val role: MessageRole,
-    val text: String,
-    val isFinal: Boolean,
-)
+public class TranscriptSegment internal constructor(
+    public val segmentId: String,
+    public val role: MessageRole,
+    public val text: String,
+    public val isFinal: Boolean,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is TranscriptSegment && segmentId == other.segmentId && role == other.role && text == other.text && isFinal == other.isFinal
 
-/** Something that happened in a conversation. State (status, mode, mute) is better read from the flows. */
+    override fun hashCode(): Int = Objects.hash(segmentId, role, text, isFinal)
+
+    override fun toString(): String = "TranscriptSegment(segmentId=$segmentId, role=$role, text=$text, isFinal=$isFinal)"
+}
+
+/**
+ * Something that happened in a conversation. State (status, mode, mute) is better read from the flows.
+ *
+ * New events can be added in a minor release, so keep an `else` branch when
+ * switching over them. Events are made by the SDK only.
+ */
 public sealed interface ConversationEvent {
     /** The call is connected. The agent may still be joining. */
-    public data class Connect(val sessionId: String) : ConversationEvent
+    public class Connect internal constructor(public val sessionId: String) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is Connect && sessionId == other.sessionId
+
+        override fun hashCode(): Int = Objects.hash(sessionId)
+
+        override fun toString(): String = "Connect(sessionId=$sessionId)"
+    }
 
     /** The call ended. */
-    public data class Disconnect(val reason: EndReason) : ConversationEvent
+    public class Disconnect internal constructor(public val reason: EndReason) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is Disconnect && reason == other.reason
 
-    public data class StatusChange(val status: ConversationStatus) : ConversationEvent
+        override fun hashCode(): Int = Objects.hash(reason)
 
-    public data class ModeChange(val mode: AgentMode) : ConversationEvent
+        override fun toString(): String = "Disconnect(reason=$reason)"
+    }
+
+    public class StatusChange internal constructor(public val status: ConversationStatus) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is StatusChange && status == other.status
+
+        override fun hashCode(): Int = Objects.hash(status)
+
+        override fun toString(): String = "StatusChange(status=$status)"
+    }
+
+    public class ModeChange internal constructor(public val mode: AgentMode) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is ModeChange && mode == other.mode
+
+        override fun hashCode(): Int = Objects.hash(mode)
+
+        override fun toString(): String = "ModeChange(mode=$mode)"
+    }
 
     /** The user's speech as recognized so far. Updates for one [segmentId] replace each other. */
-    public data class UserTranscript(val segmentId: String, val text: String, val isFinal: Boolean) : ConversationEvent
+    public class UserTranscript internal constructor(
+        public val segmentId: String,
+        public val text: String,
+        public val isFinal: Boolean,
+    ) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is UserTranscript && segmentId == other.segmentId && text == other.text && isFinal == other.isFinal
+
+        override fun hashCode(): Int = Objects.hash(segmentId, text, isFinal)
+
+        override fun toString(): String = "UserTranscript(segmentId=$segmentId, text=$text, isFinal=$isFinal)"
+    }
 
     /** A piece of the agent's reply. [text] is the segment so far, [delta] what this update added. */
-    public data class AgentResponseDelta(val segmentId: String, val delta: String, val text: String) : ConversationEvent
+    public class AgentResponseDelta internal constructor(
+        public val segmentId: String,
+        public val delta: String,
+        public val text: String,
+    ) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is AgentResponseDelta && segmentId == other.segmentId && delta == other.delta && text == other.text
+
+        override fun hashCode(): Int = Objects.hash(segmentId, delta, text)
+
+        override fun toString(): String = "AgentResponseDelta(segmentId=$segmentId, delta=$delta, text=$text)"
+    }
 
     /** The agent finished a reply. If it was interrupted, [text] is what was spoken. */
-    public data class AgentResponse(val segmentId: String, val text: String) : ConversationEvent
+    public class AgentResponse internal constructor(
+        public val segmentId: String,
+        public val text: String,
+    ) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is AgentResponse && segmentId == other.segmentId && text == other.text
+
+        override fun hashCode(): Int = Objects.hash(segmentId, text)
+
+        override fun toString(): String = "AgentResponse(segmentId=$segmentId, text=$text)"
+    }
 
     /** A finished message from either side, in conversation order. Enough for a chat log. */
-    public data class Message(val role: MessageRole, val text: String) : ConversationEvent
+    public class Message internal constructor(
+        public val role: MessageRole,
+        public val text: String,
+    ) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is Message && role == other.role && text == other.text
+
+        override fun hashCode(): Int = Objects.hash(role, text)
+
+        override fun toString(): String = "Message(role=$role, text=$text)"
+    }
 
     /**
      * The agent started a tool call. [callId] pairs it with one
      * [ToolCallCompleted] or [ToolCallFailed]. [input] is the arguments as a
      * JSON string; parse it only when [inputTruncated] is false.
      */
-    public data class ToolCallStarted(
-        val callId: String,
-        val toolName: String,
-        val source: ToolCallSource,
-        val input: String,
-        val inputTruncated: Boolean,
-    ) : ConversationEvent
+    public class ToolCallStarted internal constructor(
+        public val callId: String,
+        public val toolName: String,
+        public val source: ToolCallSource,
+        public val input: String,
+        public val inputTruncated: Boolean,
+    ) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is ToolCallStarted && callId == other.callId && toolName == other.toolName && source == other.source && input == other.input && inputTruncated == other.inputTruncated
+
+        override fun hashCode(): Int = Objects.hash(callId, toolName, source, input, inputTruncated)
+
+        override fun toString(): String = "ToolCallStarted(callId=$callId, toolName=$toolName, source=$source, input=$input, inputTruncated=$inputTruncated)"
+    }
 
     /** [output] is the result as a JSON string; parse it only when [outputTruncated] is false. */
-    public data class ToolCallCompleted(
-        val callId: String,
-        val toolName: String,
-        val source: ToolCallSource,
-        val output: String,
-        val outputTruncated: Boolean,
-    ) : ConversationEvent
+    public class ToolCallCompleted internal constructor(
+        public val callId: String,
+        public val toolName: String,
+        public val source: ToolCallSource,
+        public val output: String,
+        public val outputTruncated: Boolean,
+    ) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is ToolCallCompleted && callId == other.callId && toolName == other.toolName && source == other.source && output == other.output && outputTruncated == other.outputTruncated
+
+        override fun hashCode(): Int = Objects.hash(callId, toolName, source, output, outputTruncated)
+
+        override fun toString(): String = "ToolCallCompleted(callId=$callId, toolName=$toolName, source=$source, output=$output, outputTruncated=$outputTruncated)"
+    }
 
     /** [httpStatus] is set when the tool's endpoint answered with a failing status. */
-    public data class ToolCallFailed(
-        val callId: String,
-        val toolName: String,
-        val source: ToolCallSource,
-        val error: String,
-        val httpStatus: Int?,
-    ) : ConversationEvent
+    public class ToolCallFailed internal constructor(
+        public val callId: String,
+        public val toolName: String,
+        public val source: ToolCallSource,
+        public val error: String,
+        public val httpStatus: Int?,
+    ) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is ToolCallFailed && callId == other.callId && toolName == other.toolName && source == other.source && error == other.error && httpStatus == other.httpStatus
+
+        override fun hashCode(): Int = Objects.hash(callId, toolName, source, error, httpStatus)
+
+        override fun toString(): String = "ToolCallFailed(callId=$callId, toolName=$toolName, source=$source, error=$error, httpStatus=$httpStatus)"
+    }
 
     /** Something failed. It does not by itself mean the call ended; [Disconnect] says that. */
-    public data class Error(val error: FishAgentError) : ConversationEvent
+    public class Error internal constructor(public val error: FishAgentError) : ConversationEvent {
+        override fun equals(other: Any?): Boolean =
+            other is Error && error == other.error
+
+        override fun hashCode(): Int = Objects.hash(error)
+
+        override fun toString(): String = "Error(error=$error)"
+    }
 }
