@@ -10,7 +10,7 @@ set -euo pipefail
 
 repo="fishaudio/fish-agent-sdk"
 ref="${1:-main}"
-dest="$(cd "$(dirname "$0")/.." && pwd)/agent/src/test/resources/fixtures"
+dest="$(cd "$(dirname "$0")/.." && pwd)/core/src/test/resources/fixtures"
 
 # A branch or tag is resolved to its commit; a full commit id is used as it is.
 if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then

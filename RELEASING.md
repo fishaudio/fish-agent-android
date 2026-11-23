@@ -1,6 +1,6 @@
 # Releasing
 
-The library is published to Maven Central as `com.fishaudio.agent:agent-android`. Versions here are this SDK's own; they do not follow the JavaScript packages.
+The library is published to Maven Central as `com.fishaudio.agent:agent-android-core`. Versions here are this SDK's own; they do not follow the JavaScript packages.
 
 Maven Central cannot take a release back. Fix forward with a new version.
 
@@ -33,13 +33,13 @@ The `Release` workflow checks that the tag matches `gradle.properties`, runs the
 The same from a machine, with the four values as Gradle properties (`mavenCentralUsername`, `mavenCentralPassword`, `signingInMemoryKey`, `signingInMemoryKeyPassword`) in `~/.gradle/gradle.properties`:
 
 ```sh
-./gradlew :agent:publishAndReleaseToMavenCentral
+./gradlew :core:publishAndReleaseToMavenCentral
 ```
 
-To look at what would be uploaded without uploading, this writes the artifacts to `agent/build/staging-repo`. It needs no credentials:
+To look at what would be uploaded without uploading, this writes the artifacts to `core/build/staging-repo`. It needs no credentials:
 
 ```sh
-./gradlew :agent:publishAllPublicationsToStagingRepository
+./gradlew :core:publishAllPublicationsToStagingRepository
 ```
 
 ## Not run yet

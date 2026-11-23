@@ -34,4 +34,4 @@ jobs:
           echo "Newest livekit-android: $version"
 
       - name: Test and build with it
-        run: ./gradlew :agent:testDebugUnitTest :agent:assembleRelease -PlivekitVersion=${{ steps.livekit.outputs.version }}
+        run: ./gradlew :core:testDebugUnitTest :core:assembleRelease -PlivekitVersion=${{ steps.livekit.outputs.version }}

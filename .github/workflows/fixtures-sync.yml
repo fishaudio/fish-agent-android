@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GITHUB_TOKEN: ${{ github.token }}
-      FIXTURES: agent/src/test/resources/fixtures
+      FIXTURES: core/src/test/resources/fixtures
     steps:
       - uses: actions/checkout@v4
 
@@ -48,7 +48,7 @@ jobs:
         id: test
         run: |
           set +e
-          ./gradlew :agent:testDebugUnitTest > test.log 2>&1
+          ./gradlew :core:testDebugUnitTest > test.log 2>&1
           status=$?
           set -e
           tail -40 test.log

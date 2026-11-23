@@ -65,12 +65,12 @@ dependencies {
 
 // Publishing to Maven Central. See RELEASING.md.
 //
-// `./gradlew :agent:publishAndReleaseToMavenCentral` uploads the signed library
+// `./gradlew :core:publishAndReleaseToMavenCentral` uploads the signed library
 // to the Central Portal and releases it. It needs the portal's user token and
 // a signing key (RELEASING.md lists the properties); without them, builds and
 // tests still work.
 //
-// `./gradlew :agent:publishAllPublicationsToStagingRepository` writes the same
+// `./gradlew :core:publishAllPublicationsToStagingRepository` writes the same
 // artifacts to build/staging-repo instead, to look at what would be uploaded.
 mavenPublishing {
     publishToMavenCentral(automaticRelease = true)
@@ -79,7 +79,7 @@ mavenPublishing {
     if (providers.gradleProperty("signingInMemoryKey").isPresent) {
         signAllPublications()
     }
-    coordinates("com.fishaudio.agent", "agent-android", sdkVersion)
+    coordinates("com.fishaudio.agent", "agent-android-core", sdkVersion)
     configure(AndroidSingleVariantLibrary(variant = "release", sourcesJar = true, publishJavadocJar = true))
     pom {
         name.set("Fish Agent Android SDK")

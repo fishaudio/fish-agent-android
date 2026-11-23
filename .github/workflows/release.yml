@@ -43,7 +43,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Test
-        run: ./gradlew :agent:testDebugUnitTest :agent:lintDebug
+        run: ./gradlew :core:testDebugUnitTest :core:lintDebug
 
       - name: Publish to Maven Central
         env:
@@ -51,4 +51,4 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew :agent:publishAndReleaseToMavenCentral
+        run: ./gradlew :core:publishAndReleaseToMavenCentral
