@@ -7,7 +7,7 @@ Maven Central cannot take a release back. Fix forward with a new version.
 ## Once, before the first release
 
 - **A Central Portal account** at [central.sonatype.com](https://central.sonatype.com), registered with a shared company address so the namespace does not belong to one person.
-- **The namespace.** `com.fishaudio` has to be verified in the portal with a DNS record on `fishaudio.com`. If only `fish.audio` can be verified, the group and the Kotlin package become `audio.fish…`: change them before the first release, since apps would have to change every import afterwards.
+- **The namespace.** `com.fishaudio` has to be verified in the portal: add the namespace there and put the TXT record it shows on `fishaudio.com`. Whoever manages that domain's DNS has to do this once. The group and the Kotlin package (`com.fishaudio.agent`) follow from it and stay as they are.
 - **A signing key.** Maven Central requires GPG signatures, and the public key has to be on a public keyserver.
 - **Repository secrets** for the release workflow:
 
