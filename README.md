@@ -47,9 +47,9 @@ The tests run on the JVM. They include:
 **Tests on a device** run on an Android emulator in CI ([`device-tests.yml`](.github/workflows/device-tests.yml)), on Android 7.0 and 16. They cover what the JVM tests cannot.
 
 - [`core/src/androidTest`](core/src/androidTest) runs the SDK against the real system. It reads the merged manifest, puts the call service in the foreground, and fails a start with the real LiveKit room.
-- [`example/device-tests`](example/device-tests) drives the example app through `adb`, in its debug and its minified release build. `smoke.test.mjs` needs no backend. `calls.test.mjs` makes real calls with a production agent, which are billed, so it only runs where `FISH_API_KEY` and `FISH_AGENT_ID` are set (repository secrets in CI) and skips everywhere else.
+- [`example/device-tests`](example/device-tests) drives the example app through `adb`, in its debug and its minified release build. A local server stands in for the Fish API, so the tests need no backend and no key.
 
-Every pull request runs them. The real calls run only when the pull request changes the SDK, the example or the build. To run all of them on a branch and read the result:
+Every pull request runs them. To run them on a branch and read the result:
 
 ```sh
 gh workflow run device-tests.yml --ref my-branch

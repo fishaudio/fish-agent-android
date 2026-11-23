@@ -26,10 +26,6 @@ export async function adb(...args) {
 
 export const shell = (command) => adb("shell", command);
 
-export async function apiLevel() {
-  return Number((await shell("getprop ro.build.version.sdk")).trim());
-}
-
 /** A freshly booted emulator can be up before its network is. */
 export async function awaitNetwork() {
   await poll(
@@ -79,10 +75,6 @@ export async function pid() {
 
 export async function launch() {
   await shell(`am start -W -n ${APP}/.MainActivity`);
-}
-
-export async function forceStop() {
-  await shell(`am force-stop ${APP}`);
 }
 
 /** One of the app's scripted commands (see "Scripted checks" in the example's README). */
@@ -137,14 +129,6 @@ export async function noCallService({ timeoutMs = 15_000 } = {}) {
 
 const LOG_FILTER = ["FishExample:V", "FishAgent:V", "AndroidRuntime:E", "ActivityManager:W", "*:S"];
 const LOG_LINE = /^\S+\s+\S+\s+\d+\s+\d+\s+[VDIWEF]\s+(\S+?)\s*: (.*)$/;
-
-/** Anything shaped like a JWT (a session's join token is one), and the API key if the tests have one. */
-function redact(text) {
-  let clean = text.replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, "[redacted]");
-  const key = process.env.FISH_API_KEY;
-  if (key) clean = clean.replaceAll(key, "[redacted]");
-  return clean;
-}
 
 /**
  * Follows logcat from now on. The example logs one line per state change and
@@ -235,6 +219,6 @@ export class Logcat {
   /** Writes what was followed to `build/<name>.txt`, for the CI artifact. */
   async save(name) {
     await mkdir(OUTPUT_DIR, { recursive: true });
-    await writeFile(`${OUTPUT_DIR}/${name}.txt`, redact(this.#raw.join("\n") + "\n"));
+    await writeFile(`${OUTPUT_DIR}/${name}.txt`, this.#raw.join("\n") + "\n");
   }
 }

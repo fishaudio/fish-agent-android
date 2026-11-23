@@ -1,5 +1,5 @@
-// Stands in for the Fish API in the tests that make no real call. It keeps
-// every request it gets, and answers POST /v1/agent/sessions by agent ID:
+// Stands in for the Fish API, so the tests need no key and make no call. It
+// keeps every request it gets, and answers POST /v1/agent/sessions by agent ID:
 //
 //   forbidden    403, the way an agent that restricts origins refuses one
 //   unreachable  a session whose room is this server, which is not a LiveKit
