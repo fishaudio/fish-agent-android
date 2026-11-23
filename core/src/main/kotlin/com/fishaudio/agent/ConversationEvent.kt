@@ -2,108 +2,16 @@ package com.fishaudio.agent
 
 import java.util.Objects
 
-/** Where a conversation is in its life. `IDLE` is before the first call and after a failed start. */
-public enum class ConversationStatus {
-    IDLE,
-    CONNECTING,
-    CONNECTED,
-
-    /** The network dropped and the connection is being restored. Nothing flows until it is back. */
-    RECONNECTING,
-    ENDED,
-}
-
-/** What the agent is doing. */
-public enum class AgentMode {
-    LISTENING,
-    THINKING,
-    SPEAKING,
-}
-
-/**
- * Why the call ended. [CONNECTION_LOST] is worked out by the SDK (the
- * connection could not be restored, the agent never joined, or the call
- * dropped before the runtime could say why). Every other value is the
- * runtime's own reason, the same one the session record on your backend shows.
- *
- * New reasons can be added in a minor release, so keep an `else` branch when
- * switching over them.
- */
-public enum class EndReason(public val wireValue: String) {
-    USER_HANGUP("user_hangup"),
-    AGENT_HANGUP("agent_hangup"),
-    CONVERSATION_TIMEOUT("conversation_timeout"),
-    ESCALATED("escalated"),
-
-    /** The agent's custom LLM endpoint failed repeatedly and the runtime closed the session. */
-    LLM_ENDPOINT_FAILURE("llm_endpoint_failure"),
-
-    /** The runtime itself failed and closed the session. */
-    INTERNAL_ERROR("internal_error"),
-    CONNECTION_LOST("connection_lost"),
-    ;
-
-    internal companion object {
-        /** The reasons a runtime can announce; `connection_lost` is never announced. */
-        fun announced(value: String?): EndReason? =
-            entries.firstOrNull { it != CONNECTION_LOST && it.wireValue == value }
-    }
-}
-
-/** Who said something. */
-public enum class MessageRole {
-    USER,
-    AGENT,
-}
-
-/**
- * Where a tool call runs. The known values are constants on the companion; a
- * runtime newer than this SDK may send others, which are passed through.
- */
-public class ToolCallSource(public val value: String) {
-    override fun equals(other: Any?): Boolean = other is ToolCallSource && other.value == value
-    override fun hashCode(): Int = value.hashCode()
-    override fun toString(): String = value
-
-    public companion object {
-        /** A tool the app registered with this SDK. */
-        public val CLIENT: ToolCallSource = ToolCallSource("client")
-        public val WEBHOOK: ToolCallSource = ToolCallSource("webhook")
-        public val MCP: ToolCallSource = ToolCallSource("mcp")
-        public val BUILTIN: ToolCallSource = ToolCallSource("builtin")
-
-        /** A call the agent handed to a background task. */
-        public val BACKGROUND: ToolCallSource = ToolCallSource("background")
-
-        /** A call the runtime could not resolve; it is reported as a failure. */
-        public val UNKNOWN: ToolCallSource = ToolCallSource("unknown")
-    }
-}
-
-/** One transcript segment. [text] is the whole segment so far and is refined in place. */
-public class TranscriptSegment internal constructor(
-    public val segmentId: String,
-    public val role: MessageRole,
-    public val text: String,
-    public val isFinal: Boolean,
-) {
-    override fun equals(other: Any?): Boolean =
-        other is TranscriptSegment && segmentId == other.segmentId && role == other.role && text == other.text && isFinal == other.isFinal
-
-    override fun hashCode(): Int = Objects.hash(segmentId, role, text, isFinal)
-
-    override fun toString(): String = "TranscriptSegment(segmentId=$segmentId, role=$role, text=$text, isFinal=$isFinal)"
-}
-
 /**
  * Something that happened in a conversation. State (status, mode, mute) is better read from the flows.
  *
- * New events can be added in a minor release, so keep an `else` branch when
- * switching over them. Events are made by the SDK only.
+ * New events can be added in a minor release. The class is not sealed, so a
+ * `when` over events always has an `else` branch, and an app built against
+ * this version keeps working with the next. Events are made by the SDK only.
  */
-public sealed interface ConversationEvent {
+public abstract class ConversationEvent internal constructor() {
     /** The call is connected. The agent may still be joining. */
-    public class Connect internal constructor(public val sessionId: String) : ConversationEvent {
+    public class Connect internal constructor(public val sessionId: String) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is Connect && sessionId == other.sessionId
 
@@ -113,7 +21,7 @@ public sealed interface ConversationEvent {
     }
 
     /** The call ended. */
-    public class Disconnect internal constructor(public val reason: EndReason) : ConversationEvent {
+    public class Disconnect internal constructor(public val reason: EndReason) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is Disconnect && reason == other.reason
 
@@ -122,7 +30,7 @@ public sealed interface ConversationEvent {
         override fun toString(): String = "Disconnect(reason=$reason)"
     }
 
-    public class StatusChange internal constructor(public val status: ConversationStatus) : ConversationEvent {
+    public class StatusChange internal constructor(public val status: ConversationStatus) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is StatusChange && status == other.status
 
@@ -131,7 +39,7 @@ public sealed interface ConversationEvent {
         override fun toString(): String = "StatusChange(status=$status)"
     }
 
-    public class ModeChange internal constructor(public val mode: AgentMode) : ConversationEvent {
+    public class ModeChange internal constructor(public val mode: AgentMode) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is ModeChange && mode == other.mode
 
@@ -145,7 +53,7 @@ public sealed interface ConversationEvent {
         public val segmentId: String,
         public val text: String,
         public val isFinal: Boolean,
-    ) : ConversationEvent {
+    ) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is UserTranscript && segmentId == other.segmentId && text == other.text && isFinal == other.isFinal
 
@@ -159,7 +67,7 @@ public sealed interface ConversationEvent {
         public val segmentId: String,
         public val delta: String,
         public val text: String,
-    ) : ConversationEvent {
+    ) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is AgentResponseDelta && segmentId == other.segmentId && delta == other.delta && text == other.text
 
@@ -172,7 +80,7 @@ public sealed interface ConversationEvent {
     public class AgentResponse internal constructor(
         public val segmentId: String,
         public val text: String,
-    ) : ConversationEvent {
+    ) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is AgentResponse && segmentId == other.segmentId && text == other.text
 
@@ -185,7 +93,7 @@ public sealed interface ConversationEvent {
     public class Message internal constructor(
         public val role: MessageRole,
         public val text: String,
-    ) : ConversationEvent {
+    ) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is Message && role == other.role && text == other.text
 
@@ -205,7 +113,7 @@ public sealed interface ConversationEvent {
         public val source: ToolCallSource,
         public val input: String,
         public val inputTruncated: Boolean,
-    ) : ConversationEvent {
+    ) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is ToolCallStarted && callId == other.callId && toolName == other.toolName && source == other.source && input == other.input && inputTruncated == other.inputTruncated
 
@@ -221,7 +129,7 @@ public sealed interface ConversationEvent {
         public val source: ToolCallSource,
         public val output: String,
         public val outputTruncated: Boolean,
-    ) : ConversationEvent {
+    ) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is ToolCallCompleted && callId == other.callId && toolName == other.toolName && source == other.source && output == other.output && outputTruncated == other.outputTruncated
 
@@ -237,7 +145,7 @@ public sealed interface ConversationEvent {
         public val source: ToolCallSource,
         public val error: String,
         public val httpStatus: Int?,
-    ) : ConversationEvent {
+    ) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is ToolCallFailed && callId == other.callId && toolName == other.toolName && source == other.source && error == other.error && httpStatus == other.httpStatus
 
@@ -247,7 +155,7 @@ public sealed interface ConversationEvent {
     }
 
     /** Something failed. It does not by itself mean the call ended; [Disconnect] says that. */
-    public class Error internal constructor(public val error: FishAgentError) : ConversationEvent {
+    public class Error internal constructor(public val error: FishAgentException) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =
             other is Error && error == other.error
 

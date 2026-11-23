@@ -22,12 +22,7 @@ android {
 
     defaultConfig {
         minSdk = 24
-        buildConfigField("String", "SDK_VERSION", "\"$sdkVersion\"")
         consumerProguardFiles("consumer-rules.pro")
-    }
-
-    buildFeatures {
-        buildConfig = true
     }
 
     compileOptions {
@@ -44,6 +39,9 @@ android {
             // The conformance fixtures shared with the other SDKs, copied by scripts/sync-fixtures.sh.
             it.systemProperty("fishAgent.fixtures", file("src/test/resources/fixtures").path)
             it.inputs.dir(file("src/test/resources/fixtures"))
+            // The tests of the API file and of the source layout read these.
+            it.inputs.file(file("api/core.api"))
+            it.inputs.dir(file("src/main/kotlin"))
         }
     }
 }
@@ -51,6 +49,37 @@ android {
 kotlin {
     // Every public declaration must say so: nothing becomes API by accident.
     explicitApi()
+}
+
+// The version reaches the code as an internal Kotlin constant. AGP's BuildConfig
+// would be a public Java class in the SDK's package, one that explicitApi does
+// not see and the API file does not list.
+abstract class GenerateSdkVersion : DefaultTask() {
+    @get:Input
+    abstract val version: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val file = outputDir.get().file("com/fishaudio/agent/internal/SdkVersion.kt").asFile
+        file.parentFile.mkdirs()
+        file.writeText(
+            "package com.fishaudio.agent.internal\n\n" +
+                "internal const val SDK_VERSION: String = \"${version.get()}\"\n",
+        )
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val generate = tasks.register<GenerateSdkVersion>("generate${name}SdkVersion") {
+            version.set(sdkVersion)
+        }
+        variant.sources.kotlin?.addGeneratedSourceDirectory(generate, GenerateSdkVersion::outputDir)
+    }
 }
 
 dependencies {

@@ -1,15 +1,16 @@
 package com.fishaudio.agent
 
-import com.fishaudio.agent.internal.AudioRouter
-import com.fishaudio.agent.internal.CallSlot
-import com.fishaudio.agent.internal.CallTransport
-import com.fishaudio.agent.internal.ConversationEnvironment
-import com.fishaudio.agent.internal.DisconnectReasons
+import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.FakeHttp
 import com.fishaudio.agent.internal.FakeTransport
-import com.fishaudio.agent.internal.TransportConnectionState
+import com.fishaudio.agent.internal.platform.AudioRouter
+import com.fishaudio.agent.internal.platform.CallSlot
+import com.fishaudio.agent.internal.platform.CallTransport
+import com.fishaudio.agent.internal.platform.ConversationEnvironment
 import com.fishaudio.agent.internal.resolver
-import com.fishaudio.agent.internal.string
+import com.fishaudio.agent.internal.transport.DisconnectReasons
+import com.fishaudio.agent.internal.transport.TransportConnectionState
+import com.fishaudio.agent.internal.util.string
 import com.fishaudio.agent.internal.validToken
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -88,8 +89,8 @@ class ConversationTest {
     private fun TestScope.conversation(
         environment: FakeEnvironment = FakeEnvironment(this),
         defaults: SessionOptions = SessionOptions(),
-        mobile: MobileOptions = MobileOptions(),
-    ): Pair<Conversation, FakeEnvironment> = Conversation(defaults, mobile, environment) to environment
+        options: ConversationOptions = ConversationOptions(),
+    ): Pair<Conversation, FakeEnvironment> = Conversation(defaults, options, environment) to environment
 
     /** The agent joins and announces it is ready. */
     private fun TestScope.agentReady(transport: FakeTransport) {
@@ -148,7 +149,7 @@ class ConversationTest {
     fun `a failed start goes back to idle and releases everything`() = runTest {
         val (conversation, environment) = conversation()
         environment.nextTransport.connectError = IOException("ice failed")
-        val error = failure { conversation.startSession(auth) } as FishAgentError
+        val error = failure { conversation.startSession(auth) } as FishAgentException
         assertEquals(FishAgentErrorCode.CONNECTION_FAILED, error.code)
         assertEquals(ConversationStatus.IDLE, conversation.status.value)
         assertNull(conversation.endReason.value)
@@ -163,7 +164,7 @@ class ConversationTest {
     fun `a failed session request creates no transport`() = runTest {
         val environment = FakeEnvironment(this, FakeHttp(status = 402, body = """{"message":"Out of credit"}"""))
         val (conversation, _) = conversation(environment)
-        val error = failure { conversation.startSession(SessionAuth.AgentId("agent-1")) } as FishAgentError
+        val error = failure { conversation.startSession(SessionAuth.AgentId("agent-1")) } as FishAgentException
         assertEquals(FishAgentErrorCode.INSUFFICIENT_CREDIT, error.code)
         assertEquals(0, environment.transports.size)
         assertEquals(ConversationStatus.IDLE, conversation.status.value)
@@ -176,7 +177,7 @@ class ConversationTest {
         val environment = FakeEnvironment(this, http)
         environment.microphoneGranted = false
         val (conversation, _) = conversation(environment)
-        val error = failure { conversation.startSession(SessionAuth.AgentId("agent-1")) } as FishAgentError
+        val error = failure { conversation.startSession(SessionAuth.AgentId("agent-1")) } as FishAgentException
         assertEquals(FishAgentErrorCode.MIC_PERMISSION_DENIED, error.code)
         assertEquals("no server session may be created", 0, http.requests.size)
         assertEquals(0, environment.transports.size)
@@ -204,7 +205,7 @@ class ConversationTest {
         assertEquals(0, environment.serviceStarts)
         assertTrue(conversation.micMuted.value)
 
-        val denied = failure { conversation.setMicMuted(false) } as FishAgentError
+        val denied = failure { conversation.setMicMuted(false) } as FishAgentException
         assertEquals(FishAgentErrorCode.MIC_PERMISSION_DENIED, denied.code)
         assertTrue(conversation.micMuted.value)
         assertEquals(0, environment.serviceStarts)
@@ -223,7 +224,7 @@ class ConversationTest {
 
     @Test
     fun `no service runs when the call notification is turned off`() = runTest {
-        val (conversation, environment) = conversation(mobile = MobileOptions { callNotification = null })
+        val (conversation, environment) = conversation(options = ConversationOptions { callNotification = null })
         conversation.startSession(auth)
         assertEquals(0, environment.serviceStarts)
         conversation.endSession()
@@ -244,7 +245,7 @@ class ConversationTest {
     @Test
     fun `the custom notification reaches the service`() = runTest {
         val notification = CallNotification { title = "Talking to support"; text = "Tap to return" }
-        val (conversation, environment) = conversation(mobile = MobileOptions { callNotification = notification })
+        val (conversation, environment) = conversation(options = ConversationOptions { callNotification = notification })
         conversation.startSession(auth)
         assertEquals(listOf(notification), environment.notifications)
     }
@@ -425,7 +426,7 @@ class ConversationTest {
 
         conversation.endSession()
         assertEquals(expected, conversation.messages.value)
-        assertEquals(2, conversation.getTranscript().size)
+        assertEquals(2, conversation.transcript.size)
 
         conversation.startSession(auth)
         assertEquals(emptyList<ChatMessage>(), conversation.messages.value)
@@ -473,7 +474,7 @@ class ConversationTest {
 
     @Test
     fun `the audio route applies to the call and is kept for the next one`() = runTest {
-        val (conversation, environment) = conversation(mobile = MobileOptions { audioOutput = AudioOutputRoute.SPEAKER })
+        val (conversation, environment) = conversation(options = ConversationOptions { audioOutput = AudioOutputRoute.SPEAKER })
         assertEquals(AudioOutputRoute.SPEAKER, conversation.audioOutput.value)
         conversation.setAudioOutput(AudioOutputRoute.EARPIECE)
         runCurrent()

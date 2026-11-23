@@ -1,4 +1,4 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.session
 
 import android.util.Log
 import com.fishaudio.agent.AgentMode
@@ -6,15 +6,25 @@ import com.fishaudio.agent.ClientToolHandler
 import com.fishaudio.agent.ConversationEvent
 import com.fishaudio.agent.ConversationStatus
 import com.fishaudio.agent.EndReason
-import com.fishaudio.agent.FishAgentError
 import com.fishaudio.agent.FishAgentErrorCode
 import com.fishaudio.agent.FishAgentErrorStage
+import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.MessageRole
 import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.SessionToken
 import com.fishaudio.agent.ToolCallSource
 import com.fishaudio.agent.TranscriptSegment
+import com.fishaudio.agent.internal.protocol.ClientMessages
+import com.fishaudio.agent.internal.transport.DisconnectReasons
+import com.fishaudio.agent.internal.transport.TranscriptionSegmentUpdate
+import com.fishaudio.agent.internal.transport.Transport
+import com.fishaudio.agent.internal.transport.TransportCallbacks
+import com.fishaudio.agent.internal.transport.TransportConnectOptions
+import com.fishaudio.agent.internal.transport.TransportConnectionState
+import com.fishaudio.agent.internal.util.boolean
+import com.fishaudio.agent.internal.util.number
+import com.fishaudio.agent.internal.util.string
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -156,8 +166,8 @@ internal class AgentSession private constructor(
             throw cancelled
         } catch (error: Throwable) {
             micMuted = previous
-            throw error as? FishAgentError
-                ?: FishAgentError(FishAgentErrorCode.CONNECTION_FAILED, "Could not toggle the microphone", cause = error)
+            throw error as? FishAgentException
+                ?: FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "Could not toggle the microphone", cause = error)
         }
     }
 
@@ -214,7 +224,7 @@ internal class AgentSession private constructor(
             } catch (error: Throwable) {
                 emit(
                     ConversationEvent.Error(
-                        FishAgentError(FishAgentErrorCode.CONNECTION_FAILED, "Failed to send to the agent", cause = error),
+                        FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "Failed to send to the agent", cause = error),
                     ),
                 )
             }
@@ -270,7 +280,7 @@ internal class AgentSession private constructor(
         if (status == ConversationStatus.ENDED || agentPresent || agentJoined) return
         emit(
             ConversationEvent.Error(
-                FishAgentError(FishAgentErrorCode.CONNECTION_FAILED, "The agent did not join the session"),
+                FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "The agent did not join the session"),
             ),
         )
         disconnectQuietly()
@@ -391,7 +401,7 @@ internal class AgentSession private constructor(
                 }
                 emit(
                     ConversationEvent.Error(
-                        FishAgentError(
+                        FishAgentException(
                             code = if (provider) FishAgentErrorCode.PROVIDER_ERROR else FishAgentErrorCode.INTERNAL_ERROR,
                             message = if (recovered == true) "$base, the agent is retrying this turn" else base,
                             stage = FishAgentErrorStage.fromWire(message.string("stage")),
@@ -478,7 +488,7 @@ internal class AgentSession private constructor(
     companion object {
         /**
          * Gets a session token if needed, connects and hands back a live
-         * session. Throws [FishAgentError] when the session request or the
+         * session. Throws [FishAgentException] when the session request or the
          * connection fails.
          */
         suspend fun start(auth: SessionAuth, options: SessionOptions, dependencies: SessionDependencies): AgentSession {
@@ -488,7 +498,7 @@ internal class AgentSession private constructor(
             if (!options.microphone) session.micMuted = true
             session.tools = ClientToolDispatcher(
                 tools = options.clientTools,
-                fallbackTimeoutMs = options.clientToolTimeoutMs,
+                fallbackTimeoutMs = options.clientToolTimeout.inWholeMilliseconds,
                 handlerScope = session.toolScope,
                 send = transport::sendClientEvent,
                 onError = { session.emit(ConversationEvent.Error(it)) },
@@ -505,8 +515,8 @@ internal class AgentSession private constructor(
                 }
                 session.finalize(EndReason.CONNECTION_LOST)
                 if (error is CancellationException) throw error
-                throw error as? FishAgentError
-                    ?: FishAgentError(
+                throw error as? FishAgentException
+                    ?: FishAgentException(
                         FishAgentErrorCode.CONNECTION_FAILED,
                         "Could not establish the realtime session",
                         cause = error,

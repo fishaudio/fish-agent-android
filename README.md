@@ -28,7 +28,7 @@ The app also needs the JitPack repository, for a dependency of LiveKit. The docs
 
 - **Docs:** [`docs/android.md`](docs/android.md)
 - **Example app:** [`example`](example)
-- **Requirements:** Android 7.0 (API 24)
+- **Requirements:** Android 7.0 (API 24). The app is built with Kotlin 2.1 or newer.
 - **iOS:** [fish-agent-ios](https://github.com/fishaudio/fish-agent-ios)
 
 It has been checked on a Pixel 8 and an emulator. The docs list what was checked and what is still open.
@@ -46,10 +46,20 @@ The tests run on the JVM. They include:
 
 **The public API is recorded** in [`core/api/core.api`](core/api/core.api), and `./gradlew :core:apiCheck` (part of CI) fails when the code and the file differ. After a deliberate change to the API, run `./gradlew :core:apiDump` and commit the file, so the change shows in the pull request. Removing or changing something in that file breaks apps that use the SDK.
 
-Two rules keep additions from breaking them too:
+These rules keep additions from breaking them too.
 
 - **No `data class` in the public API.** Its `copy` and `componentN` change shape with every new property. Public types are plain classes with their own `equals`, `hashCode` and `toString`; a test fails if `copy` or `componentN` shows up in the API file.
-- **Types an app builds (the options) get a `Builder` and a block function**, and their constructors stay internal. Types only the SDK makes (events, messages, errors, session tokens) have internal constructors.
+- **Types an app builds (the options) get a `Builder` and a block function**, and their constructors stay internal. Types only the SDK makes (events, messages, errors, session tokens) have internal constructors. A `Builder` is marked `@FishAgentDsl`, so a nested block cannot set the options of the block around it.
+- **A type with a block function has a file of its own, named after it.** The block function is a top-level function, so the file's name is in the API as a class (`SessionOptionsKt`). A test fails if such a class holds anything but the function of its own type. Types without top-level functions can share a file.
+- **A set of values that will grow is a class with constants, not an enum** (`EndReason`, `FishAgentErrorCode`, `FishAgentErrorStage`, `ToolCallSource`, `AudioOutputRoute`). A new enum value breaks every exhaustive `when` in an app. Such a class is `Serializable` with a fixed `serialVersionUID`, so it goes where an enum could (a `Bundle`, a field of an exception) and data written before a new constant still reads back. An enum is for a closed set, one that gets no new value in a minor release (`ConversationStatus`, `AgentMode`, `MessageRole`).
+- **A family that will grow is an abstract class with an internal constructor, not a sealed one.** Events (`ConversationEvent`) and the ways to start a session (`SessionAuth`) are. An app cannot add to them, and its `when` needs an `else` branch.
+- **No `const val` for a value that changes between releases.** A `const val` is copied into the app when the app is compiled, so `FishAgentSdk.VERSION` is a property.
+- **API that is not settled is marked `@ExperimentalFishAgentApi`**, so an app has to opt in to use it.
+
+These keep the inside free to change.
+
+- **Names under `com.fishaudio.agent.internal` can change at any time.** A name that something outside the SDK holds on to stays out of that package, even when the class is internal. `FishCallService` is one, since its name is in every app's merged manifest.
+- **Only `internal/transport/livekit` imports LiveKit.** A test checks it. The session talks to the interfaces in `internal/transport`, and no LiveKit type is in the public API.
 
 Comments in the sources that name `packages/…` or `docs/protocol.md` mean files in fish-agent-sdk: the TypeScript SDK this one is ported from, and the protocol it follows.
 

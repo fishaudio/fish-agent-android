@@ -1,4 +1,4 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.util
 
 import java.io.IOException
 import java.net.HttpURLConnection

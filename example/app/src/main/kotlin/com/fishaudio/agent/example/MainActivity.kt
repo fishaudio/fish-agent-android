@@ -19,21 +19,22 @@ import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.lifecycleScope
-import com.fishaudio.agent.AudioOutputRoute
 import com.fishaudio.agent.CallNotification
 import com.fishaudio.agent.ChatMessage
 import com.fishaudio.agent.ClientToolHandler
 import com.fishaudio.agent.Conversation
 import com.fishaudio.agent.ConversationEvent
+import com.fishaudio.agent.ConversationOptions
 import com.fishaudio.agent.ConversationStartCancelledException
 import com.fishaudio.agent.ConversationStatus
-import com.fishaudio.agent.FishAgentError
+import com.fishaudio.agent.ExperimentalFishAgentApi
+import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.FishAgentPermissions
 import com.fishaudio.agent.MessageRole
-import com.fishaudio.agent.MobileOptions
 import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.SessionToken
+import com.fishaudio.agent.audio.AudioOutputRoute
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +65,7 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
                 },
             )
         },
-        mobile = MobileOptions {
+        options = ConversationOptions {
             callNotification = CallNotification {
                 title = "Fish Agent call in progress"
                 // A flat, one-colour icon. Without it Android shows the launcher icon as a square.
@@ -86,6 +87,9 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
 class MainActivity : ComponentActivity() {
     private val model: CallViewModel by viewModels()
     private val conversation: Conversation get() = model.conversation
+
+    /** The routes the button cycles through. The SDK can add routes in a later release. */
+    private val audioRoutes = listOf(AudioOutputRoute.AUTO, AudioOutputRoute.SPEAKER, AudioOutputRoute.EARPIECE)
 
     private lateinit var statusView: TextView
     private lateinit var errorView: TextView
@@ -124,8 +128,8 @@ class MainActivity : ComponentActivity() {
                 conversation.startSession(SessionAuth.Token(token)) { this.microphone = microphone }
             } catch (_: ConversationStartCancelledException) {
                 // Hung up while the call was starting. Nothing to show.
-            } catch (error: FishAgentError) {
-                showError("${error.code.wireValue}: ${error.message}")
+            } catch (error: FishAgentException) {
+                showError("${error.code.value}: ${error.message}")
             } catch (error: Exception) {
                 showError(error.message ?: error.toString())
             }
@@ -136,8 +140,9 @@ class MainActivity : ComponentActivity() {
      * A public agent needs no backend: the SDK creates the session itself from
      * the agent's ID. Anyone with the ID can do the same, so prefer a backend
      * for an app with signed-in users. [origin] is only for an agent that
-     * restricts origins.
+     * restricts origins. The option is experimental, so using it is opted into.
      */
+    @OptIn(ExperimentalFishAgentApi::class)
     private fun startPublicCall(agentId: String, serverUrl: String? = null, origin: String? = null) {
         lifecycleScope.launch {
             showError(null)
@@ -151,8 +156,8 @@ class MainActivity : ComponentActivity() {
                     this.origin = origin
                 }
             } catch (_: ConversationStartCancelledException) {
-            } catch (error: FishAgentError) {
-                showError("${error.code.wireValue}: ${error.message}")
+            } catch (error: FishAgentException) {
+                showError("${error.code.value}: ${error.message}")
             }
         }
     }
@@ -189,8 +194,8 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 conversation.setMicMuted(muted)
-            } catch (error: FishAgentError) {
-                showError("${error.code.wireValue}: ${error.message}")
+            } catch (error: FishAgentException) {
+                showError("${error.code.value}: ${error.message}")
             }
         }
     }
@@ -231,13 +236,13 @@ class MainActivity : ComponentActivity() {
                 callButton.text = if (calling) "Hang up" else "Start call"
                 muteButton.isEnabled = live
                 muteButton.text = if (muted) "Unmute" else "Mute"
-                routeButton.text = "Audio: ${route.name.lowercase()}"
+                routeButton.text = "Audio: ${route.value}"
                 statusView.text = buildString {
                     append(status.name.lowercase())
                     if (live) append(" · agent ${mode.name.lowercase()}")
-                    endReason?.let { append(" · ${it.wireValue}") }
+                    endReason?.let { append(" · ${it.value}") }
                 }
-                log("state", "status" to status.name, "mode" to mode.name, "muted" to muted, "route" to route.name, "endReason" to endReason?.wireValue)
+                log("state", "status" to status.name, "mode" to mode.name, "muted" to muted, "route" to route.value, "endReason" to endReason?.value)
             }.collect {}
         }
         lifecycleScope.launch {
@@ -251,16 +256,16 @@ class MainActivity : ComponentActivity() {
                 when (event) {
                     // A failure that does not end the call. The end of a call arrives as Disconnect.
                     is ConversationEvent.Error ->
-                        if (event.error.recovered != true) showError("${event.error.code.wireValue}: ${event.error.message}")
+                        if (event.error.recovered != true) showError("${event.error.code.value}: ${event.error.message}")
                     is ConversationEvent.Message -> log("message", "role" to event.role.name, "text" to event.text)
                     is ConversationEvent.ToolCallStarted -> log("tool.started", "tool" to event.toolName, "source" to event.source.value)
                     is ConversationEvent.ToolCallCompleted -> log("tool.completed", "tool" to event.toolName, "output" to event.output)
                     is ConversationEvent.ToolCallFailed -> log("tool.failed", "tool" to event.toolName, "error" to event.error)
                     is ConversationEvent.Connect -> log("connect", "sessionId" to event.sessionId)
-                    is ConversationEvent.Disconnect -> log("disconnect", "reason" to event.reason.wireValue)
+                    is ConversationEvent.Disconnect -> log("disconnect", "reason" to event.reason.value)
                     else -> Unit
                 }
-                if (event is ConversationEvent.Error) log("error", "code" to event.error.code.wireValue, "recovered" to event.error.recovered)
+                if (event is ConversationEvent.Error) log("error", "code" to event.error.code.value, "recovered" to event.error.recovered)
             }
         }
     }
@@ -301,8 +306,8 @@ class MainActivity : ComponentActivity() {
         muteButton = Button(this).apply { setOnClickListener { setMuted(!conversation.micMuted.value) } }
         routeButton = Button(this).apply {
             setOnClickListener {
-                val routes = AudioOutputRoute.entries
-                conversation.setAudioOutput(routes[(conversation.audioOutput.value.ordinal + 1) % routes.size])
+                val next = (audioRoutes.indexOf(conversation.audioOutput.value) + 1) % audioRoutes.size
+                conversation.setAudioOutput(audioRoutes[next])
             }
         }
         input = EditText(this).apply { hint = "Type a message" }
@@ -366,7 +371,7 @@ class MainActivity : ComponentActivity() {
             "unmute" -> setMuted(false)
             "msg" -> conversation.sendUserMessage(intent.getStringExtra("text").orEmpty())
             "interrupt" -> conversation.interrupt()
-            "route" -> conversation.setAudioOutput(AudioOutputRoute.valueOf(intent.getStringExtra("text").orEmpty().uppercase()))
+            "route" -> audioRoutes.firstOrNull { it.value == intent.getStringExtra("text") }?.let(conversation::setAudioOutput)
         }
     }
 }

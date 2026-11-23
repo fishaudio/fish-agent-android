@@ -1,6 +1,5 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.util
 
-import com.fishaudio.agent.SessionToken
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -75,44 +74,5 @@ class ValuesTest {
         assertNull(body.number("ns"))
         assertNull(body.number("b"))
         assertNull(body.number("missing"))
-    }
-
-    // ---- SessionToken ----
-
-    @Test
-    fun `reads a backend response as it is`() {
-        val token = SessionToken.fromJson(
-            """{"transport":"livekit","session_id":"sess-9","expires_at":"2099-01-01T00:00:00Z",
-               "max_duration_seconds":1800,"livekit_url":"wss://x","token":"jwt","region":"ap"}""",
-        )
-        assertEquals("livekit", token.transport)
-        assertEquals("sess-9", token.sessionId)
-        assertEquals(1800, token.maxDurationSeconds)
-        assertEquals("wss://x", token.livekitUrl)
-        assertEquals("jwt", token.token)
-    }
-
-    @Test
-    fun `refuses text that is not a session token`() {
-        for (text in listOf("", "[]", "\"token\"", """{"session_id":"s"}""", """{"transport":"livekit"}""")) {
-            assertThrows(text, IllegalArgumentException::class.java) { SessionToken.fromJson(text) }
-        }
-    }
-
-    @Test
-    fun `does not print the join token`() {
-        val token = SessionToken.fromJson("""{"transport":"livekit","session_id":"s","token":"secret-jwt"}""")
-        assertEquals(false, token.toString().contains("secret-jwt"))
-    }
-
-    // ---- tool timeout ----
-
-    @Test
-    fun `the timeout margin is the smaller of one second and ten percent`() {
-        assertEquals(29_000L, ClientToolDispatcher.timeoutFor(30_000.0, 15_000))
-        assertEquals(4_500L, ClientToolDispatcher.timeoutFor(5_000.0, 15_000))
-        assertEquals(15_000L, ClientToolDispatcher.timeoutFor(null, 15_000))
-        assertEquals(15_000L, ClientToolDispatcher.timeoutFor(Double.POSITIVE_INFINITY, 15_000))
-        assertEquals(15_000L, ClientToolDispatcher.timeoutFor(-1.0, 15_000))
     }
 }

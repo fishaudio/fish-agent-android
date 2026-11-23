@@ -1,10 +1,17 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.session
 
-import com.fishaudio.agent.FishAgentError
+import com.fishaudio.agent.ExperimentalFishAgentApi
 import com.fishaudio.agent.FishAgentErrorCode
+import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.SessionToken
+import com.fishaudio.agent.internal.protocol.Protocol
+import com.fishaudio.agent.internal.util.HttpClient
+import com.fishaudio.agent.internal.util.HttpResponse
+import com.fishaudio.agent.internal.util.Iso8601
+import com.fishaudio.agent.internal.util.JsonValues
+import com.fishaudio.agent.internal.util.string
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
@@ -31,12 +38,13 @@ internal class SessionTokenResolver(
     suspend fun resolve(auth: SessionAuth, options: SessionOptions): SessionToken = when (auth) {
         is SessionAuth.Token -> validate(auth.sessionToken)
         is SessionAuth.AgentId -> validate(createPublicSession(auth.agentId, options))
+        else -> throw IllegalArgumentException("This SDK cannot start a session from ${auth::class.java.name}")
     }
 
     /** The transport is checked first: an SDK that is too old should say so, whatever else is wrong. */
     fun validate(token: SessionToken): SessionToken {
         if (token.transport != Protocol.TRANSPORT_LIVEKIT) {
-            throw FishAgentError(
+            throw FishAgentException(
                 FishAgentErrorCode.UNSUPPORTED_TRANSPORT,
                 "Session token uses transport \"${token.transport}\" which this SDK version does not " +
                     "support; please upgrade the Fish Agent SDK",
@@ -45,7 +53,7 @@ internal class SessionTokenResolver(
         // A deadline that cannot be read does not block the call: the server enforces it anyway.
         val expiresAt = token.expiresAt?.let(Iso8601::parseEpochMs)
         if (expiresAt != null && expiresAt <= now()) {
-            throw FishAgentError(
+            throw FishAgentException(
                 FishAgentErrorCode.SESSION_EXPIRED,
                 "The session token's join deadline has passed; request a new session",
             )
@@ -53,6 +61,7 @@ internal class SessionTokenResolver(
         return token
     }
 
+    @OptIn(ExperimentalFishAgentApi::class)
     private suspend fun createPublicSession(agentId: String, options: SessionOptions): SessionToken {
         val serverUrl = (options.serverUrl ?: DEFAULT_SERVER_URL).removeSuffix("/")
         val headers = buildMap {
@@ -66,7 +75,7 @@ internal class SessionTokenResolver(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (cause: IOException) {
-            throw FishAgentError(
+            throw FishAgentException(
                 FishAgentErrorCode.SESSION_REQUEST_FAILED,
                 "Could not reach the session endpoint",
                 cause = cause,
@@ -78,7 +87,7 @@ internal class SessionTokenResolver(
         return try {
             SessionToken.fromJson(response.body)
         } catch (cause: IllegalArgumentException) {
-            throw FishAgentError(
+            throw FishAgentException(
                 FishAgentErrorCode.SESSION_REQUEST_FAILED,
                 "The session endpoint returned a response this SDK cannot read",
                 statusCode = response.status,
@@ -113,7 +122,7 @@ internal class SessionTokenResolver(
         options.toolEvents?.let { put("tool_events", it) }
     }
 
-    private fun sessionError(response: HttpResponse, originSent: Boolean): FishAgentError {
+    private fun sessionError(response: HttpResponse, originSent: Boolean): FishAgentException {
         val body = JsonValues.parseObject(response.body)
         val message = body?.string("message") ?: body?.string("error")
             ?: "Session request failed with HTTP ${response.status}"
@@ -121,26 +130,26 @@ internal class SessionTokenResolver(
         // 409 alone is ambiguous (the server also uses it for an unpublished
         // agent); only the coded arm means "this SDK is too old".
         if (status == 409 && body?.string("code") == "unsupported_transport") {
-            return FishAgentError(
+            return FishAgentException(
                 FishAgentErrorCode.UNSUPPORTED_TRANSPORT,
                 "$message; please upgrade the Fish Agent SDK",
                 statusCode = status,
             )
         }
         if (status == 402) {
-            return FishAgentError(FishAgentErrorCode.INSUFFICIENT_CREDIT, message, statusCode = status)
+            return FishAgentException(FishAgentErrorCode.INSUFFICIENT_CREDIT, message, statusCode = status)
         }
         if (status == 403) {
             if (!message.contains("origin", ignoreCase = true)) {
-                return FishAgentError(FishAgentErrorCode.AGENT_NOT_PUBLIC, message, statusCode = status)
+                return FishAgentException(FishAgentErrorCode.AGENT_NOT_PUBLIC, message, statusCode = status)
             }
             val hint = if (originSent) {
                 ""
             } else {
                 "; the agent restricts origins, so pass `origin` with one of its allowed origins"
             }
-            return FishAgentError(FishAgentErrorCode.ORIGIN_FORBIDDEN, message + hint, statusCode = status)
+            return FishAgentException(FishAgentErrorCode.ORIGIN_FORBIDDEN, message + hint, statusCode = status)
         }
-        return FishAgentError(FishAgentErrorCode.SESSION_REQUEST_FAILED, message, statusCode = status)
+        return FishAgentException(FishAgentErrorCode.SESSION_REQUEST_FAILED, message, statusCode = status)
     }
 }

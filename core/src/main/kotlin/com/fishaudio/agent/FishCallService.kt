@@ -1,4 +1,4 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent
 
 import android.Manifest
 import android.app.Notification
@@ -13,7 +13,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
-import com.fishaudio.agent.CallNotification
 
 /**
  * Keeps microphone capture alive while the app is in the background. Android
@@ -22,6 +21,10 @@ import com.fishaudio.agent.CallNotification
  * would go on with the agent hearing nothing.
  *
  * The same service as the React Native SDK's, which was verified on devices.
+ *
+ * Not in the `internal` package because its name is not free to change. It is
+ * written into every app's merged manifest, and an app that removes or
+ * overrides the service has to name it in full.
  */
 internal class FishCallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null

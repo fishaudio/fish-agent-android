@@ -1,4 +1,4 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.transport
 
 import com.fishaudio.agent.MessageRole
 import com.fishaudio.agent.SessionToken

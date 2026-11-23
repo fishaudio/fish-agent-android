@@ -1,4 +1,4 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.util
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray

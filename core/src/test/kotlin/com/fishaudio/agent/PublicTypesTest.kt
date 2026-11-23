@@ -1,27 +1,35 @@
 package com.fishaudio.agent
 
+import com.fishaudio.agent.audio.AudioOutputRoute
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.ObjectInputStream
+import java.io.ObjectOutputStream
+import java.io.ObjectStreamClass
+import kotlin.time.Duration.Companion.seconds
 
 /** How an app builds and compares the SDK's public types. */
+@OptIn(ExperimentalFishAgentApi::class)
 class PublicTypesTest {
     @Test
     fun `options without a block have the documented defaults`() {
         val options = SessionOptions()
         assertNull(options.origin)
         assertTrue(options.microphone)
-        assertEquals(15_000L, options.clientToolTimeoutMs)
+        assertEquals(15.seconds, options.clientToolTimeout)
         assertTrue(options.clientTools.isEmpty())
 
-        val mobile = MobileOptions()
-        assertEquals(AudioOutputRoute.AUTO, mobile.audioOutput)
-        assertEquals(CallNotification(), mobile.callNotification)
-        assertEquals("Call in progress", mobile.callNotification?.title)
+        val conversationOptions = ConversationOptions()
+        assertEquals(AudioOutputRoute.AUTO, conversationOptions.audioOutput)
+        assertEquals(CallNotification(), conversationOptions.callNotification)
+        assertEquals("Call in progress", conversationOptions.callNotification?.title)
     }
 
     @Test
@@ -67,7 +75,7 @@ class PublicTypesTest {
             metadata = mapOf("plan" to "pro")
             toolEvents = false
             clientTools = mapOf("tool" to tool)
-            clientToolTimeoutMs = 5_000
+            clientToolTimeout = 5.seconds
             microphone = false
         }
         assertEquals(options, options.toBuilder().build())
@@ -80,13 +88,13 @@ class PublicTypesTest {
         assertEquals("user-1", changed.endUserId)
         assertNotEquals(options, changed)
 
-        val mobile = MobileOptions {
+        val conversationOptions = ConversationOptions {
             audioOutput = AudioOutputRoute.EARPIECE
             callNotification = CallNotification { title = "Support"; text = "Tap to return"; smallIcon = 7; channelName = "Calls" }
         }
-        assertEquals(mobile, mobile.toBuilder().build())
-        assertEquals(mobile.callNotification, mobile.callNotification?.toBuilder()?.build())
-        assertNotEquals(mobile, MobileOptions())
+        assertEquals(conversationOptions, conversationOptions.toBuilder().build())
+        assertEquals(conversationOptions.callNotification, conversationOptions.callNotification?.toBuilder()?.build())
+        assertNotEquals(conversationOptions, ConversationOptions())
     }
 
     @Test
@@ -125,6 +133,81 @@ class PublicTypesTest {
         )
     }
 
+    @Test
+    fun `end reasons, error codes, stages, tool sources and audio routes compare by value and print it`() {
+        assertEquals("user_hangup", EndReason.USER_HANGUP.value)
+        assertEquals("user_hangup", EndReason.USER_HANGUP.toString())
+        assertEquals(EndReason.USER_HANGUP, EndReason.announced("user_hangup"))
+        assertNotEquals(EndReason.USER_HANGUP, EndReason.AGENT_HANGUP)
+        assertEquals(EndReason.USER_HANGUP.hashCode(), EndReason.announced("user_hangup").hashCode())
+
+        assertEquals("mic_permission_denied", FishAgentErrorCode.MIC_PERMISSION_DENIED.value)
+        assertEquals("mic_permission_denied", FishAgentErrorCode.MIC_PERMISSION_DENIED.toString())
+        assertNotEquals(FishAgentErrorCode.TOOL_FAILED, FishAgentErrorCode.TOOL_TIMEOUT)
+
+        assertEquals(FishAgentErrorStage.LLM, FishAgentErrorStage.fromWire("llm"))
+        assertEquals("llm", FishAgentErrorStage.LLM.toString())
+
+        assertEquals(ToolCallSource.CLIENT, ToolCallSource("client"))
+        assertEquals("client", ToolCallSource.CLIENT.toString())
+
+        assertEquals("speaker", AudioOutputRoute.SPEAKER.value)
+        assertEquals("speaker", AudioOutputRoute.SPEAKER.toString())
+        assertNotEquals(AudioOutputRoute.SPEAKER, AudioOutputRoute.EARPIECE)
+    }
+
+    /** What `Intent.putExtra` and `Bundle.putSerializable` do with them. */
+    @Test
+    fun `the value types and the exception survive Java serialization`() {
+        val failure = FishAgentException(
+            FishAgentErrorCode.PROVIDER_ERROR,
+            "An upstream provider failed",
+            stage = FishAgentErrorStage.TTS,
+            recovered = true,
+        )
+        val read = serializedCopy(failure)
+        assertEquals(FishAgentErrorCode.PROVIDER_ERROR, read.code)
+        assertEquals(FishAgentErrorStage.TTS, read.stage)
+        assertEquals(true, read.recovered)
+        assertEquals("An upstream provider failed", read.message)
+
+        assertEquals(EndReason.AGENT_HANGUP, serializedCopy(EndReason.AGENT_HANGUP))
+        assertEquals(ToolCallSource.WEBHOOK, serializedCopy(ToolCallSource.WEBHOOK))
+        assertEquals(ToolCallSource("newer"), serializedCopy(ToolCallSource("newer")))
+        assertEquals(AudioOutputRoute.EARPIECE, serializedCopy(AudioOutputRoute.EARPIECE))
+    }
+
+    /**
+     * Without a fixed `serialVersionUID`, Java computes one from the class's
+     * members, static fields included. Every new constant would then make
+     * data written by the previous version unreadable.
+     */
+    @Test
+    fun `the value types fix their serialVersionUID`() {
+        val types = listOf(
+            EndReason::class, FishAgentErrorCode::class, FishAgentErrorStage::class, ToolCallSource::class, AudioOutputRoute::class,
+        )
+        for (type in types) {
+            assertEquals(type.simpleName, 1L, ObjectStreamClass.lookup(type.java).serialVersionUID)
+        }
+    }
+
+    private fun <T : Any> serializedCopy(value: T): T {
+        val bytes = ByteArrayOutputStream().also { ObjectOutputStream(it).use { out -> out.writeObject(value) } }.toByteArray()
+        @Suppress("UNCHECKED_CAST")
+        return ObjectInputStream(ByteArrayInputStream(bytes)).use { it.readObject() } as T
+    }
+
+    @Test
+    fun `a value the SDK does not know is not turned into an end reason or a stage`() {
+        assertNull(EndReason.announced("made_up"))
+        assertNull(EndReason.announced(null))
+        // Worked out by the SDK, never taken from the runtime.
+        assertNull(EndReason.announced("connection_lost"))
+        assertNull(FishAgentErrorStage.fromWire("made_up"))
+        assertNull(FishAgentErrorStage.fromWire(null))
+    }
+
     /**
      * A data class puts `copy` and `componentN` in the API, and both change
      * shape whenever a property is added, which breaks apps built against the
@@ -135,6 +218,31 @@ class PublicTypesTest {
         val api = File("api/core.api")
         assertTrue("run from the core module: ${api.absolutePath} is missing", api.isFile)
         val offending = api.readLines().filter { Regex("""fun (copy|component\d+) """).containsMatchIn(it) }
+        assertEquals(emptyList<String>(), offending)
+    }
+
+    /**
+     * A block function is a public top-level function, so the name of its
+     * file is in the API as the facade class `XxxKt`. With one type per file,
+     * a type can move later without renaming a class that apps link against.
+     */
+    @Test
+    fun `a facade class holds only the block function of the type it is named after`() {
+        val facades = ArrayList<String>()
+        val offending = ArrayList<String>()
+        var facade: String? = null
+        for (line in File("api/core.api").readLines()) {
+            val opened = Regex("""^public final class [\w/]+/(\w+)Kt \{$""").find(line)
+            when {
+                opened != null -> facade = opened.groupValues[1].also(facades::add)
+                line == "}" -> facade = null
+                facade != null -> {
+                    val function = Regex("""fun ([\w$]+) \(""").find(line)?.groupValues?.get(1)
+                    if (function != facade && function != "$facade\$default") offending.add("${facade}Kt holds ${line.trim()}")
+                }
+            }
+        }
+        assertTrue("found no facade class in api/core.api", facades.isNotEmpty())
         assertEquals(emptyList<String>(), offending)
     }
 }

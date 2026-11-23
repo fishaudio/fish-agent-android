@@ -7,15 +7,6 @@ public final class com/fishaudio/agent/AgentMode : java/lang/Enum {
 	public static fun values ()[Lcom/fishaudio/agent/AgentMode;
 }
 
-public final class com/fishaudio/agent/AudioOutputRoute : java/lang/Enum {
-	public static final field AUTO Lcom/fishaudio/agent/AudioOutputRoute;
-	public static final field EARPIECE Lcom/fishaudio/agent/AudioOutputRoute;
-	public static final field SPEAKER Lcom/fishaudio/agent/AudioOutputRoute;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lcom/fishaudio/agent/AudioOutputRoute;
-	public static fun values ()[Lcom/fishaudio/agent/AudioOutputRoute;
-}
-
 public final class com/fishaudio/agent/CallNotification {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getChannelName ()Ljava/lang/String;
@@ -40,6 +31,11 @@ public final class com/fishaudio/agent/CallNotification$Builder {
 	public final fun setTitle (Ljava/lang/String;)V
 }
 
+public final class com/fishaudio/agent/CallNotificationKt {
+	public static final fun CallNotification (Lkotlin/jvm/functions/Function1;)Lcom/fishaudio/agent/CallNotification;
+	public static synthetic fun CallNotification$default (Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/fishaudio/agent/CallNotification;
+}
+
 public final class com/fishaudio/agent/ChatMessage {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getKey ()Ljava/lang/String;
@@ -60,8 +56,8 @@ public abstract interface class com/fishaudio/agent/ClientToolHandler {
 }
 
 public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
-	public fun <init> (Landroid/content/Context;Lcom/fishaudio/agent/SessionOptions;Lcom/fishaudio/agent/MobileOptions;)V
-	public synthetic fun <init> (Landroid/content/Context;Lcom/fishaudio/agent/SessionOptions;Lcom/fishaudio/agent/MobileOptions;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Landroid/content/Context;Lcom/fishaudio/agent/SessionOptions;Lcom/fishaudio/agent/ConversationOptions;)V
+	public synthetic fun <init> (Landroid/content/Context;Lcom/fishaudio/agent/SessionOptions;Lcom/fishaudio/agent/ConversationOptions;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun endSession (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getAudioOutput ()Lkotlinx/coroutines/flow/StateFlow;
@@ -79,13 +75,13 @@ public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
 	public final fun sendUserActivity ()V
 	public final fun sendUserMessage (Ljava/lang/String;Z)V
 	public static synthetic fun sendUserMessage$default (Lcom/fishaudio/agent/Conversation;Ljava/lang/String;ZILjava/lang/Object;)V
-	public final fun setAudioOutput (Lcom/fishaudio/agent/AudioOutputRoute;)V
+	public final fun setAudioOutput (Lcom/fishaudio/agent/audio/AudioOutputRoute;)V
 	public final fun setMicMuted (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun startSession (Lcom/fishaudio/agent/SessionAuth;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun startSession$default (Lcom/fishaudio/agent/Conversation;Lcom/fishaudio/agent/SessionAuth;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
-public abstract interface class com/fishaudio/agent/ConversationEvent {
+public abstract class com/fishaudio/agent/ConversationEvent {
 }
 
 public final class com/fishaudio/agent/ConversationEvent$AgentResponse : com/fishaudio/agent/ConversationEvent {
@@ -121,7 +117,7 @@ public final class com/fishaudio/agent/ConversationEvent$Disconnect : com/fishau
 
 public final class com/fishaudio/agent/ConversationEvent$Error : com/fishaudio/agent/ConversationEvent {
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getError ()Lcom/fishaudio/agent/FishAgentError;
+	public final fun getError ()Lcom/fishaudio/agent/FishAgentException;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -190,8 +186,30 @@ public final class com/fishaudio/agent/ConversationEvent$UserTranscript : com/fi
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/fishaudio/agent/ConversationStartCancelledException : java/lang/IllegalStateException {
+public final class com/fishaudio/agent/ConversationOptions {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAudioOutput ()Lcom/fishaudio/agent/audio/AudioOutputRoute;
+	public final fun getCallNotification ()Lcom/fishaudio/agent/CallNotification;
+	public fun hashCode ()I
+	public final fun toBuilder ()Lcom/fishaudio/agent/ConversationOptions$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/fishaudio/agent/ConversationOptions$Builder {
 	public fun <init> ()V
+	public final fun build ()Lcom/fishaudio/agent/ConversationOptions;
+	public final fun getAudioOutput ()Lcom/fishaudio/agent/audio/AudioOutputRoute;
+	public final fun getCallNotification ()Lcom/fishaudio/agent/CallNotification;
+	public final fun setAudioOutput (Lcom/fishaudio/agent/audio/AudioOutputRoute;)V
+	public final fun setCallNotification (Lcom/fishaudio/agent/CallNotification;)V
+}
+
+public final class com/fishaudio/agent/ConversationOptionsKt {
+	public static final fun ConversationOptions (Lkotlin/jvm/functions/Function1;)Lcom/fishaudio/agent/ConversationOptions;
+	public static synthetic fun ConversationOptions$default (Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/fishaudio/agent/ConversationOptions;
+}
+
+public final class com/fishaudio/agent/ConversationStartCancelledException : java/lang/IllegalStateException {
 }
 
 public final class com/fishaudio/agent/ConversationStatus : java/lang/Enum {
@@ -205,31 +223,34 @@ public final class com/fishaudio/agent/ConversationStatus : java/lang/Enum {
 	public static fun values ()[Lcom/fishaudio/agent/ConversationStatus;
 }
 
-public final class com/fishaudio/agent/EndReason : java/lang/Enum {
+public final class com/fishaudio/agent/EndReason : java/io/Serializable {
 	public static final field AGENT_HANGUP Lcom/fishaudio/agent/EndReason;
 	public static final field CONNECTION_LOST Lcom/fishaudio/agent/EndReason;
 	public static final field CONVERSATION_TIMEOUT Lcom/fishaudio/agent/EndReason;
+	public static final field Companion Lcom/fishaudio/agent/EndReason$Companion;
 	public static final field ESCALATED Lcom/fishaudio/agent/EndReason;
 	public static final field INTERNAL_ERROR Lcom/fishaudio/agent/EndReason;
 	public static final field LLM_ENDPOINT_FAILURE Lcom/fishaudio/agent/EndReason;
 	public static final field USER_HANGUP Lcom/fishaudio/agent/EndReason;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public final fun getWireValue ()Ljava/lang/String;
-	public static fun valueOf (Ljava/lang/String;)Lcom/fishaudio/agent/EndReason;
-	public static fun values ()[Lcom/fishaudio/agent/EndReason;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/fishaudio/agent/FishAgentError : java/lang/Exception {
-	public final fun getCode ()Lcom/fishaudio/agent/FishAgentErrorCode;
-	public fun getMessage ()Ljava/lang/String;
-	public final fun getRecovered ()Ljava/lang/Boolean;
-	public final fun getStage ()Lcom/fishaudio/agent/FishAgentErrorStage;
-	public final fun getStatusCode ()Ljava/lang/Integer;
+public final class com/fishaudio/agent/EndReason$Companion {
 }
 
-public final class com/fishaudio/agent/FishAgentErrorCode : java/lang/Enum {
+public abstract interface annotation class com/fishaudio/agent/ExperimentalFishAgentApi : java/lang/annotation/Annotation {
+}
+
+public abstract interface annotation class com/fishaudio/agent/FishAgentDsl : java/lang/annotation/Annotation {
+}
+
+public final class com/fishaudio/agent/FishAgentErrorCode : java/io/Serializable {
 	public static final field AGENT_NOT_PUBLIC Lcom/fishaudio/agent/FishAgentErrorCode;
 	public static final field CONNECTION_FAILED Lcom/fishaudio/agent/FishAgentErrorCode;
+	public static final field Companion Lcom/fishaudio/agent/FishAgentErrorCode$Companion;
 	public static final field DEVICE_CHANGE_FAILED Lcom/fishaudio/agent/FishAgentErrorCode;
 	public static final field INSUFFICIENT_CREDIT Lcom/fishaudio/agent/FishAgentErrorCode;
 	public static final field INTERNAL_ERROR Lcom/fishaudio/agent/FishAgentErrorCode;
@@ -241,21 +262,36 @@ public final class com/fishaudio/agent/FishAgentErrorCode : java/lang/Enum {
 	public static final field TOOL_FAILED Lcom/fishaudio/agent/FishAgentErrorCode;
 	public static final field TOOL_TIMEOUT Lcom/fishaudio/agent/FishAgentErrorCode;
 	public static final field UNSUPPORTED_TRANSPORT Lcom/fishaudio/agent/FishAgentErrorCode;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public final fun getWireValue ()Ljava/lang/String;
-	public static fun valueOf (Ljava/lang/String;)Lcom/fishaudio/agent/FishAgentErrorCode;
-	public static fun values ()[Lcom/fishaudio/agent/FishAgentErrorCode;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
-public final class com/fishaudio/agent/FishAgentErrorStage : java/lang/Enum {
+public final class com/fishaudio/agent/FishAgentErrorCode$Companion {
+}
+
+public final class com/fishaudio/agent/FishAgentErrorStage : java/io/Serializable {
+	public static final field Companion Lcom/fishaudio/agent/FishAgentErrorStage$Companion;
 	public static final field LLM Lcom/fishaudio/agent/FishAgentErrorStage;
 	public static final field RUNTIME Lcom/fishaudio/agent/FishAgentErrorStage;
 	public static final field STT Lcom/fishaudio/agent/FishAgentErrorStage;
 	public static final field TTS Lcom/fishaudio/agent/FishAgentErrorStage;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public final fun getWireValue ()Ljava/lang/String;
-	public static fun valueOf (Ljava/lang/String;)Lcom/fishaudio/agent/FishAgentErrorStage;
-	public static fun values ()[Lcom/fishaudio/agent/FishAgentErrorStage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/fishaudio/agent/FishAgentErrorStage$Companion {
+}
+
+public final class com/fishaudio/agent/FishAgentException : java/lang/Exception {
+	public final fun getCode ()Lcom/fishaudio/agent/FishAgentErrorCode;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRecovered ()Ljava/lang/Boolean;
+	public final fun getStage ()Lcom/fishaudio/agent/FishAgentErrorStage;
+	public final fun getStatusCode ()Ljava/lang/Integer;
 }
 
 public final class com/fishaudio/agent/FishAgentPermissions {
@@ -266,7 +302,7 @@ public final class com/fishaudio/agent/FishAgentPermissions {
 
 public final class com/fishaudio/agent/FishAgentSdk {
 	public static final field INSTANCE Lcom/fishaudio/agent/FishAgentSdk;
-	public static final field VERSION Ljava/lang/String;
+	public static final fun getVERSION ()Ljava/lang/String;
 }
 
 public final class com/fishaudio/agent/MessageRole : java/lang/Enum {
@@ -277,32 +313,7 @@ public final class com/fishaudio/agent/MessageRole : java/lang/Enum {
 	public static fun values ()[Lcom/fishaudio/agent/MessageRole;
 }
 
-public final class com/fishaudio/agent/MobileOptions {
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAudioOutput ()Lcom/fishaudio/agent/AudioOutputRoute;
-	public final fun getCallNotification ()Lcom/fishaudio/agent/CallNotification;
-	public fun hashCode ()I
-	public final fun toBuilder ()Lcom/fishaudio/agent/MobileOptions$Builder;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class com/fishaudio/agent/MobileOptions$Builder {
-	public fun <init> ()V
-	public final fun build ()Lcom/fishaudio/agent/MobileOptions;
-	public final fun getAudioOutput ()Lcom/fishaudio/agent/AudioOutputRoute;
-	public final fun getCallNotification ()Lcom/fishaudio/agent/CallNotification;
-	public final fun setAudioOutput (Lcom/fishaudio/agent/AudioOutputRoute;)V
-	public final fun setCallNotification (Lcom/fishaudio/agent/CallNotification;)V
-}
-
-public final class com/fishaudio/agent/MobileOptionsKt {
-	public static final fun CallNotification (Lkotlin/jvm/functions/Function1;)Lcom/fishaudio/agent/CallNotification;
-	public static synthetic fun CallNotification$default (Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/fishaudio/agent/CallNotification;
-	public static final fun MobileOptions (Lkotlin/jvm/functions/Function1;)Lcom/fishaudio/agent/MobileOptions;
-	public static synthetic fun MobileOptions$default (Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/fishaudio/agent/MobileOptions;
-}
-
-public abstract interface class com/fishaudio/agent/SessionAuth {
+public abstract class com/fishaudio/agent/SessionAuth {
 }
 
 public final class com/fishaudio/agent/SessionAuth$AgentId : com/fishaudio/agent/SessionAuth {
@@ -330,9 +341,14 @@ public final class com/fishaudio/agent/SessionContext$Builder {
 	public final fun setCurrentTime (Ljava/lang/Boolean;)V
 }
 
+public final class com/fishaudio/agent/SessionContextKt {
+	public static final fun SessionContext (Lkotlin/jvm/functions/Function1;)Lcom/fishaudio/agent/SessionContext;
+	public static synthetic fun SessionContext$default (Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/fishaudio/agent/SessionContext;
+}
+
 public final class com/fishaudio/agent/SessionOptions {
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getClientToolTimeoutMs ()J
+	public final fun getClientToolTimeout-UwyO8pc ()J
 	public final fun getClientTools ()Ljava/util/Map;
 	public final fun getContext ()Lcom/fishaudio/agent/SessionContext;
 	public final fun getDynamicVariables ()Ljava/util/Map;
@@ -353,7 +369,7 @@ public final class com/fishaudio/agent/SessionOptions {
 public final class com/fishaudio/agent/SessionOptions$Builder {
 	public fun <init> ()V
 	public final fun build ()Lcom/fishaudio/agent/SessionOptions;
-	public final fun getClientToolTimeoutMs ()J
+	public final fun getClientToolTimeout-UwyO8pc ()J
 	public final fun getClientTools ()Ljava/util/Map;
 	public final fun getContext ()Lcom/fishaudio/agent/SessionContext;
 	public final fun getDynamicVariables ()Ljava/util/Map;
@@ -366,7 +382,7 @@ public final class com/fishaudio/agent/SessionOptions$Builder {
 	public final fun getServerUrl ()Ljava/lang/String;
 	public final fun getTimezone ()Ljava/lang/String;
 	public final fun getToolEvents ()Ljava/lang/Boolean;
-	public final fun setClientToolTimeoutMs (J)V
+	public final fun setClientToolTimeout-LRDsOJo (J)V
 	public final fun setClientTools (Ljava/util/Map;)V
 	public final fun setContext (Lcom/fishaudio/agent/SessionContext;)V
 	public final fun setDynamicVariables (Ljava/util/Map;)V
@@ -382,12 +398,8 @@ public final class com/fishaudio/agent/SessionOptions$Builder {
 }
 
 public final class com/fishaudio/agent/SessionOptionsKt {
-	public static final fun SessionContext (Lkotlin/jvm/functions/Function1;)Lcom/fishaudio/agent/SessionContext;
-	public static synthetic fun SessionContext$default (Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/fishaudio/agent/SessionContext;
 	public static final fun SessionOptions (Lkotlin/jvm/functions/Function1;)Lcom/fishaudio/agent/SessionOptions;
 	public static synthetic fun SessionOptions$default (Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/fishaudio/agent/SessionOptions;
-	public static final fun SessionOverrides (Lkotlin/jvm/functions/Function1;)Lcom/fishaudio/agent/SessionOverrides;
-	public static synthetic fun SessionOverrides$default (Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/fishaudio/agent/SessionOverrides;
 }
 
 public final class com/fishaudio/agent/SessionOverrides {
@@ -420,15 +432,15 @@ public final class com/fishaudio/agent/SessionOverrides$Builder {
 	public final fun setVoiceId (Ljava/lang/String;)V
 }
 
+public final class com/fishaudio/agent/SessionOverridesKt {
+	public static final fun SessionOverrides (Lkotlin/jvm/functions/Function1;)Lcom/fishaudio/agent/SessionOverrides;
+	public static synthetic fun SessionOverrides$default (Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/fishaudio/agent/SessionOverrides;
+}
+
 public final class com/fishaudio/agent/SessionToken {
 	public static final field Companion Lcom/fishaudio/agent/SessionToken$Companion;
 	public static final fun fromJson (Ljava/lang/String;)Lcom/fishaudio/agent/SessionToken;
-	public final fun getExpiresAt ()Ljava/lang/String;
-	public final fun getLivekitUrl ()Ljava/lang/String;
-	public final fun getMaxDurationSeconds ()Ljava/lang/Integer;
 	public final fun getSessionId ()Ljava/lang/String;
-	public final fun getToken ()Ljava/lang/String;
-	public final fun getTransport ()Ljava/lang/String;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -436,8 +448,14 @@ public final class com/fishaudio/agent/SessionToken$Companion {
 	public final fun fromJson (Ljava/lang/String;)Lcom/fishaudio/agent/SessionToken;
 }
 
-public final class com/fishaudio/agent/ToolCallSource {
+public final class com/fishaudio/agent/ToolCallSource : java/io/Serializable {
+	public static final field BACKGROUND Lcom/fishaudio/agent/ToolCallSource;
+	public static final field BUILTIN Lcom/fishaudio/agent/ToolCallSource;
+	public static final field CLIENT Lcom/fishaudio/agent/ToolCallSource;
 	public static final field Companion Lcom/fishaudio/agent/ToolCallSource$Companion;
+	public static final field MCP Lcom/fishaudio/agent/ToolCallSource;
+	public static final field UNKNOWN Lcom/fishaudio/agent/ToolCallSource;
+	public static final field WEBHOOK Lcom/fishaudio/agent/ToolCallSource;
 	public fun <init> (Ljava/lang/String;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getValue ()Ljava/lang/String;
@@ -446,12 +464,6 @@ public final class com/fishaudio/agent/ToolCallSource {
 }
 
 public final class com/fishaudio/agent/ToolCallSource$Companion {
-	public final fun getBACKGROUND ()Lcom/fishaudio/agent/ToolCallSource;
-	public final fun getBUILTIN ()Lcom/fishaudio/agent/ToolCallSource;
-	public final fun getCLIENT ()Lcom/fishaudio/agent/ToolCallSource;
-	public final fun getMCP ()Lcom/fishaudio/agent/ToolCallSource;
-	public final fun getUNKNOWN ()Lcom/fishaudio/agent/ToolCallSource;
-	public final fun getWEBHOOK ()Lcom/fishaudio/agent/ToolCallSource;
 }
 
 public final class com/fishaudio/agent/TranscriptSegment {
@@ -462,5 +474,19 @@ public final class com/fishaudio/agent/TranscriptSegment {
 	public fun hashCode ()I
 	public final fun isFinal ()Z
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/fishaudio/agent/audio/AudioOutputRoute : java/io/Serializable {
+	public static final field AUTO Lcom/fishaudio/agent/audio/AudioOutputRoute;
+	public static final field Companion Lcom/fishaudio/agent/audio/AudioOutputRoute$Companion;
+	public static final field EARPIECE Lcom/fishaudio/agent/audio/AudioOutputRoute;
+	public static final field SPEAKER Lcom/fishaudio/agent/audio/AudioOutputRoute;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/fishaudio/agent/audio/AudioOutputRoute$Companion {
 }
 

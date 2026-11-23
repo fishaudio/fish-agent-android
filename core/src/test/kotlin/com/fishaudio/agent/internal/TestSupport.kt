@@ -4,6 +4,17 @@ import com.fishaudio.agent.ConversationEvent
 import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.SessionToken
+import com.fishaudio.agent.internal.session.AgentSession
+import com.fishaudio.agent.internal.session.SessionDependencies
+import com.fishaudio.agent.internal.session.SessionTokenResolver
+import com.fishaudio.agent.internal.transport.TranscriptionSegmentUpdate
+import com.fishaudio.agent.internal.transport.Transport
+import com.fishaudio.agent.internal.transport.TransportCallbacks
+import com.fishaudio.agent.internal.transport.TransportConnectOptions
+import com.fishaudio.agent.internal.transport.TransportConnectionState
+import com.fishaudio.agent.internal.util.HttpClient
+import com.fishaudio.agent.internal.util.HttpResponse
+import com.fishaudio.agent.internal.util.string
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -179,7 +190,7 @@ internal fun assertSameJson(expected: JsonElement, actual: JsonElement, what: St
 /** An event in the shape the shared fixtures use: the TypeScript event name and its payload. */
 internal fun ConversationEvent.toFixture(): Pair<String, JsonElement> = when (this) {
     is ConversationEvent.Connect -> "connect" to buildJsonObject { put("sessionId", sessionId) }
-    is ConversationEvent.Disconnect -> "disconnect" to buildJsonObject { put("reason", reason.wireValue) }
+    is ConversationEvent.Disconnect -> "disconnect" to buildJsonObject { put("reason", reason.value) }
     is ConversationEvent.StatusChange -> "statusChange" to JsonPrimitive(status.name.lowercase())
     is ConversationEvent.ModeChange -> "modeChange" to JsonPrimitive(mode.name.lowercase())
     is ConversationEvent.UserTranscript -> "userTranscript" to buildJsonObject {
@@ -222,8 +233,9 @@ internal fun ConversationEvent.toFixture(): Pair<String, JsonElement> = when (th
         httpStatus?.let { put("httpStatus", it) }
     }
     is ConversationEvent.Error -> "error" to buildJsonObject {
-        put("code", error.code.wireValue)
-        error.stage?.let { put("stage", it.wireValue) }
+        put("code", error.code.value)
+        error.stage?.let { put("stage", it.value) }
         error.recovered?.let { put("recovered", it) }
     }
+    else -> error("No fixture shape for $this")
 }

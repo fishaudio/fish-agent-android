@@ -1,15 +1,26 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.platform
 
 import android.content.Context
-import com.fishaudio.agent.AudioOutputRoute
 import com.fishaudio.agent.CallNotification
 import com.fishaudio.agent.FishAgentPermissions
 import com.fishaudio.agent.FishAgentSdk
+import com.fishaudio.agent.FishCallService
+import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.internal.session.SessionTokenResolver
+import com.fishaudio.agent.internal.transport.Transport
+import com.fishaudio.agent.internal.transport.livekit.LiveKitRoomAdapter
+import com.fishaudio.agent.internal.transport.livekit.LiveKitTransport
+import com.fishaudio.agent.internal.util.UrlConnectionHttpClient
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+
+/** Where call audio plays. Separate from the room because the session and transport have no part in it. */
+internal fun interface AudioRouter {
+    fun route(route: AudioOutputRoute)
+}
 
 /** A transport for one call and the handle that routes its audio. */
 internal class CallTransport(val transport: Transport, val router: AudioRouter)

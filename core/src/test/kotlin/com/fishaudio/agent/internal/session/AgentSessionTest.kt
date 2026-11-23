@@ -1,16 +1,25 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.session
 
 import com.fishaudio.agent.ClientToolHandler
 import com.fishaudio.agent.ConversationEvent
 import com.fishaudio.agent.ConversationStatus
 import com.fishaudio.agent.EndReason
-import com.fishaudio.agent.FishAgentError
 import com.fishaudio.agent.FishAgentErrorCode
+import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.MessageRole
 import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.SessionToken
 import com.fishaudio.agent.TranscriptSegment
+import com.fishaudio.agent.internal.FakeHttp
+import com.fishaudio.agent.internal.FakeTransport
+import com.fishaudio.agent.internal.SessionHarness
+import com.fishaudio.agent.internal.resolver
+import com.fishaudio.agent.internal.transport.DisconnectReasons
+import com.fishaudio.agent.internal.transport.TransportConnectionState
+import com.fishaudio.agent.internal.util.boolean
+import com.fishaudio.agent.internal.util.string
+import com.fishaudio.agent.internal.validToken
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -74,7 +83,7 @@ class AgentSessionTest {
     fun `rejects a session token with an unknown transport before connecting`() = runTest {
         val harness = SessionHarness(this)
         val token = SessionToken(transport = "carrier-pigeon", sessionId = "sess-1")
-        val error = failure { harness.start(auth = SessionAuth.Token(token)) } as FishAgentError
+        val error = failure { harness.start(auth = SessionAuth.Token(token)) } as FishAgentException
         assertEquals(FishAgentErrorCode.UNSUPPORTED_TRANSPORT, error.code)
         assertNull("the transport must not be touched", harness.transport.callbacks)
         assertEquals(emptyList<ConversationEvent>(), harness.events)
@@ -83,8 +92,8 @@ class AgentSessionTest {
     @Test
     fun `disconnects a partially connected session and keeps a microphone error`() = runTest {
         val harness = SessionHarness(this)
-        harness.transport.connectError = FishAgentError(FishAgentErrorCode.MIC_PERMISSION_DENIED, "denied")
-        val error = failure { harness.start() } as FishAgentError
+        harness.transport.connectError = FishAgentException(FishAgentErrorCode.MIC_PERMISSION_DENIED, "denied")
+        val error = failure { harness.start() } as FishAgentException
         assertEquals(FishAgentErrorCode.MIC_PERMISSION_DENIED, error.code)
         assertEquals(1, harness.transport.disconnectCalls)
         assertEquals(
@@ -101,7 +110,7 @@ class AgentSessionTest {
         val harness = SessionHarness(this)
         val cause = IOException("ice failed")
         harness.transport.connectError = cause
-        val error = failure { harness.start() } as FishAgentError
+        val error = failure { harness.start() } as FishAgentException
         assertEquals(FishAgentErrorCode.CONNECTION_FAILED, error.code)
         assertSame(cause, error.cause)
     }
@@ -211,7 +220,7 @@ class AgentSessionTest {
         val harness = SessionHarness(this)
         val session = harness.start()
         harness.transport.micError = IOException("no device")
-        val error = failure { session.setMicMuted(true) } as FishAgentError
+        val error = failure { session.setMicMuted(true) } as FishAgentException
         assertEquals(FishAgentErrorCode.CONNECTION_FAILED, error.code)
         assertFalse(session.micMuted)
 

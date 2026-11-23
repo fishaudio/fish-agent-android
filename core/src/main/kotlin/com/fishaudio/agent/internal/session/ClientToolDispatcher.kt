@@ -1,9 +1,12 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.session
 
 import com.fishaudio.agent.ClientToolContext
 import com.fishaudio.agent.ClientToolHandler
-import com.fishaudio.agent.FishAgentError
 import com.fishaudio.agent.FishAgentErrorCode
+import com.fishaudio.agent.FishAgentException
+import com.fishaudio.agent.internal.protocol.ClientMessages
+import com.fishaudio.agent.internal.protocol.Protocol
+import com.fishaudio.agent.internal.util.JsonValues
 import kotlin.math.max
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
@@ -40,7 +43,7 @@ internal class ClientToolDispatcher(
     /** Where handlers run. Cancelled when the session ends. */
     private val handlerScope: CoroutineScope,
     private val send: suspend (JsonObject) -> Unit,
-    private val onError: (FishAgentError) -> Unit,
+    private val onError: (FishAgentException) -> Unit,
 ) {
     private val tools = tools.toMutableMap()
 
@@ -51,7 +54,7 @@ internal class ClientToolDispatcher(
     suspend fun dispatch(call: ClientToolCall) {
         val handler = tools[call.toolName]
         if (handler == null) {
-            onError(FishAgentError(FishAgentErrorCode.TOOL_FAILED, "Client tool \"${call.toolName}\" is not registered"))
+            onError(FishAgentException(FishAgentErrorCode.TOOL_FAILED, "Client tool \"${call.toolName}\" is not registered"))
             if (call.expectsResponse) {
                 reply(call.callId, JsonPrimitive("Tool is not registered"), isError = true)
             }
@@ -70,7 +73,7 @@ internal class ClientToolDispatcher(
                 running.onAwait { it }
                 onTimeout(timeoutMs) {
                     running.cancel()
-                    throw FishAgentError(
+                    throw FishAgentException(
                         FishAgentErrorCode.TOOL_TIMEOUT,
                         "Client tool \"${call.toolName}\" timed out after ${timeoutMs}ms",
                     )
@@ -90,7 +93,7 @@ internal class ClientToolDispatcher(
             value?.let(JsonValues::toElement)
         } catch (error: IllegalArgumentException) {
             val reason = "Client tool result is not JSON-serializable: ${error.message}"
-            onError(FishAgentError(FishAgentErrorCode.TOOL_FAILED, reason))
+            onError(FishAgentException(FishAgentErrorCode.TOOL_FAILED, reason))
             deliver(ClientMessages.toolResult(call.callId, JsonPrimitive(reason), isError = true))
             return
         }
@@ -99,8 +102,8 @@ internal class ClientToolDispatcher(
 
     private suspend fun fail(call: ClientToolCall, error: Throwable) {
         onError(
-            error as? FishAgentError
-                ?: FishAgentError(FishAgentErrorCode.TOOL_FAILED, "Client tool \"${call.toolName}\" threw", cause = error),
+            error as? FishAgentException
+                ?: FishAgentException(FishAgentErrorCode.TOOL_FAILED, "Client tool \"${call.toolName}\" threw", cause = error),
         )
         if (call.expectsResponse) {
             reply(call.callId, JsonPrimitive(error.toString()), isError = true)
@@ -113,7 +116,7 @@ internal class ClientToolDispatcher(
         if (bytes > Protocol.MAX_CLIENT_TOOL_RESULT_BYTES) {
             val reason = "Client tool result is too large to send ($bytes bytes serialized; limit " +
                 "${Protocol.MAX_CLIENT_TOOL_RESULT_BYTES}). Return a summary or a reference instead."
-            onError(FishAgentError(FishAgentErrorCode.TOOL_FAILED, reason))
+            onError(FishAgentException(FishAgentErrorCode.TOOL_FAILED, reason))
             deliver(ClientMessages.toolResult(callId, JsonPrimitive(reason), isError = true))
             return
         }
@@ -123,7 +126,7 @@ internal class ClientToolDispatcher(
             throw cancelled
         } catch (error: Throwable) {
             onError(
-                FishAgentError(FishAgentErrorCode.TOOL_FAILED, "Failed to deliver a client tool result", cause = error),
+                FishAgentException(FishAgentErrorCode.TOOL_FAILED, "Failed to deliver a client tool result", cause = error),
             )
             if (isError) return
             // The agent is still waiting on this call. Trade the lost result for
@@ -146,7 +149,7 @@ internal class ClientToolDispatcher(
             throw cancelled
         } catch (error: Throwable) {
             onError(
-                FishAgentError(
+                FishAgentException(
                     FishAgentErrorCode.TOOL_FAILED,
                     "Failed to deliver a client tool error result",
                     cause = error,

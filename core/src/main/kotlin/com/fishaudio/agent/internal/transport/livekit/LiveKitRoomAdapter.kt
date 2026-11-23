@@ -1,9 +1,11 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.transport.livekit
 
 import android.content.Context
-import com.fishaudio.agent.AudioOutputRoute
-import com.fishaudio.agent.FishAgentError
 import com.fishaudio.agent.FishAgentErrorCode
+import com.fishaudio.agent.FishAgentException
+import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.internal.platform.AudioRouter
+import com.fishaudio.agent.internal.protocol.Protocol
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
@@ -114,9 +116,10 @@ internal class LiveKitRoomAdapter(
     override fun route(route: AudioOutputRoute) {
         val handler = room.audioHandler as? AudioSwitchHandler ?: return
         val order: List<Class<out AudioDevice>> = when (route) {
-            AudioOutputRoute.AUTO -> listOf(BLUETOOTH, WIRED, SPEAKER, EARPIECE)
             AudioOutputRoute.SPEAKER -> listOf(SPEAKER, BLUETOOTH, WIRED, EARPIECE)
             AudioOutputRoute.EARPIECE -> listOf(EARPIECE, BLUETOOTH, WIRED, SPEAKER)
+            // AUTO, and any route this transport does not know.
+            else -> listOf(BLUETOOTH, WIRED, SPEAKER, EARPIECE)
         }
         handler.preferredDeviceList = order
         val available = handler.availableAudioDevices
@@ -148,14 +151,14 @@ internal class LiveKitRoomAdapter(
         val applied = try {
             room.localParticipant.setMicrophoneEnabled(enabled)
         } catch (denied: SecurityException) {
-            throw FishAgentError(
+            throw FishAgentException(
                 FishAgentErrorCode.MIC_PERMISSION_DENIED,
                 "The microphone permission is not granted",
                 cause = denied,
             )
         }
         if (enabled && !applied) {
-            throw FishAgentError(FishAgentErrorCode.CONNECTION_FAILED, "The microphone could not be published")
+            throw FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "The microphone could not be published")
         }
     }
 

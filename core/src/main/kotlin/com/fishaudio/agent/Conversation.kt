@@ -1,12 +1,13 @@
 package com.fishaudio.agent
 
 import android.content.Context
-import com.fishaudio.agent.internal.AgentSession
-import com.fishaudio.agent.internal.AndroidEnvironment
-import com.fishaudio.agent.internal.AudioRouter
-import com.fishaudio.agent.internal.CallSlot
-import com.fishaudio.agent.internal.ConversationEnvironment
-import com.fishaudio.agent.internal.SessionDependencies
+import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.internal.platform.AndroidEnvironment
+import com.fishaudio.agent.internal.platform.AudioRouter
+import com.fishaudio.agent.internal.platform.CallSlot
+import com.fishaudio.agent.internal.platform.ConversationEnvironment
+import com.fishaudio.agent.internal.session.AgentSession
+import com.fishaudio.agent.internal.session.SessionDependencies
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -48,18 +49,19 @@ import kotlinx.coroutines.withContext
  */
 public class Conversation internal constructor(
     private val defaults: SessionOptions,
-    private val mobile: MobileOptions,
+    private val options: ConversationOptions,
     private val environment: ConversationEnvironment,
 ) : AutoCloseable {
     /**
      * @param context any context; only the application context is kept.
      * @param defaults options for every call. [startSession] can adjust them per call.
+     * @param options what the conversation needs from the phone around its calls.
      */
     public constructor(
         context: Context,
         defaults: SessionOptions = SessionOptions(),
-        mobile: MobileOptions = MobileOptions(),
-    ) : this(defaults, mobile, AndroidEnvironment(context))
+        options: ConversationOptions = ConversationOptions(),
+    ) : this(defaults, options, AndroidEnvironment(context))
 
     private val scope = environment.scope
     private val dispatcher = checkNotNull(scope.coroutineContext[ContinuationInterceptor])
@@ -67,7 +69,7 @@ public class Conversation internal constructor(
     private val _status = MutableStateFlow(ConversationStatus.IDLE)
     private val _mode = MutableStateFlow(AgentMode.LISTENING)
     private val _micMuted = MutableStateFlow(false)
-    private val _audioOutput = MutableStateFlow(mobile.audioOutput)
+    private val _audioOutput = MutableStateFlow(options.audioOutput)
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     private val _endReason = MutableStateFlow<EndReason?>(null)
     private val _events = MutableSharedFlow<ConversationEvent>(
@@ -109,6 +111,9 @@ public class Conversation internal constructor(
     /** The ID of the current or last call's session. */
     public val sessionId: String? get() = session?.sessionId
 
+    /** Every transcript segment of the current or last call, in conversation order. A snapshot, later segments are not added to it. */
+    public val transcript: List<TranscriptSegment> get() = session?.getTranscript().orEmpty()
+
     /** One call to [startSession] that is still on its way. */
     private class PendingStart {
         lateinit var result: Deferred<String>
@@ -121,7 +126,7 @@ public class Conversation internal constructor(
     }
 
     // Everything below is written on the main dispatcher only. `session` is
-    // also read by sessionId and getTranscript, from any thread.
+    // also read by sessionId and transcript, from any thread.
     @Volatile
     private var session: AgentSession? = null
     private var sessionStart: PendingStart? = null
@@ -147,7 +152,7 @@ public class Conversation internal constructor(
      *
      * @param configure adjusts [SessionOptions] for this call, starting from the conversation's defaults:
      * `startSession(auth) { microphone = false }`.
-     * @throws FishAgentError when the call cannot be set up. [status] goes back to `IDLE`.
+     * @throws FishAgentException when the call cannot be set up. [status] goes back to `IDLE`.
      * @throws ConversationStartCancelledException when [endSession] ran while this was starting.
      * @throws IllegalStateException when another `Conversation` has a call in progress, or after [close].
      */
@@ -174,7 +179,7 @@ public class Conversation internal constructor(
             "Another Conversation has a call in progress. Only one call can run in an app at a time."
         }
         // Tools registered on the conversation apply to every call; the per-call options win.
-        val options = defaults.toBuilder().apply(configure).apply { clientTools = tools + clientTools }.build()
+        val sessionOptions = defaults.toBuilder().apply(configure).apply { clientTools = tools + clientTools }.build()
 
         val pending = PendingStart()
         starting = pending
@@ -184,26 +189,26 @@ public class Conversation internal constructor(
         pending.result = scope.async {
             // A start that was hung up on releases what it holds before the next one begins.
             previous?.result?.join()
-            runStart(pending, auth, options)
+            runStart(pending, auth, sessionOptions)
         }
         return pending.result
     }
 
-    private suspend fun runStart(pending: PendingStart, auth: SessionAuth, options: SessionOptions): String {
+    private suspend fun runStart(pending: PendingStart, auth: SessionAuth, sessionOptions: SessionOptions): String {
         try {
             if (pending.cancelled) throw ConversationStartCancelledException()
-            if (options.microphone && !environment.hasMicrophonePermission()) {
-                throw FishAgentError(
+            if (sessionOptions.microphone && !environment.hasMicrophonePermission()) {
+                throw FishAgentException(
                     FishAgentErrorCode.MIC_PERMISSION_DENIED,
                     "The microphone permission is not granted. Ask for it first, for example with " +
                         "FishAgentPermissions.requestMicrophonePermission",
                 )
             }
             platformOwner = pending
-            if (options.microphone) startCallService()
+            if (sessionOptions.microphone) startCallService()
             val started = AgentSession.start(
                 auth,
-                options,
+                sessionOptions,
                 SessionDependencies(
                     // Created only once a session token is in hand: a failed session request costs no room.
                     createTransport = {
@@ -281,7 +286,7 @@ public class Conversation internal constructor(
     }
 
     private fun startCallService() {
-        val notification = mobile.callNotification ?: return
+        val notification = options.callNotification ?: return
         if (serviceRunning) return
         serviceRunning = environment.startCallService(notification)
     }
@@ -334,7 +339,7 @@ public class Conversation internal constructor(
         val current = liveSession ?: return@withContext
         if (!muted) {
             if (!environment.hasMicrophonePermission()) {
-                throw FishAgentError(
+                throw FishAgentException(
                     FishAgentErrorCode.MIC_PERMISSION_DENIED,
                     "The microphone permission is not granted. Ask for it first, for example with " +
                         "FishAgentPermissions.requestMicrophonePermission",
@@ -378,9 +383,6 @@ public class Conversation internal constructor(
         }
     }
 
-    /** Every transcript segment of the current or last call, in conversation order. */
-    public fun getTranscript(): List<TranscriptSegment> = session?.getTranscript().orEmpty()
-
     /** Ends the call, if any, and releases the conversation. It cannot be used afterwards. */
     override fun close() {
         scope.launch {
@@ -395,3 +397,11 @@ public class Conversation internal constructor(
         }
     }
 }
+
+/**
+ * A call to [Conversation.startSession] ended without a call because
+ * [Conversation.endSession] or [Conversation.close] ran while it was starting.
+ * Nothing is wrong and there is nothing to show the user.
+ */
+public class ConversationStartCancelledException internal constructor() :
+    IllegalStateException("The conversation start was cancelled by endSession")

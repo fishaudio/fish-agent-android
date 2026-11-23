@@ -2,13 +2,19 @@ package com.fishaudio.agent.internal
 
 import com.fishaudio.agent.ClientToolHandler
 import com.fishaudio.agent.ConversationEvent
-import com.fishaudio.agent.FishAgentError
+import com.fishaudio.agent.ExperimentalFishAgentApi
+import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionContext
 import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.SessionOverrides
 import com.fishaudio.agent.SessionToken
+import com.fishaudio.agent.internal.transport.TransportConnectionState
+import com.fishaudio.agent.internal.util.JsonValues
+import com.fishaudio.agent.internal.util.boolean
+import com.fishaudio.agent.internal.util.string
 import java.io.File
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
@@ -38,7 +44,7 @@ import org.junit.Test
  * The runner is strict on purpose: an unknown key or kind fails the test
  * instead of being skipped, so this file has to be updated with the fixtures.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, ExperimentalFishAgentApi::class)
 class FixturesTest {
     private val root = File(checkNotNull(System.getProperty("fishAgent.fixtures")) { "fishAgent.fixtures is not set" })
 
@@ -129,7 +135,7 @@ class FixturesTest {
                 harness.transport.state(TransportConnectionState.DISCONNECTED)
                 assertEquals(
                     expected.getValue("endReasonAfterDisconnect").jsonPrimitive.content,
-                    harness.session.endReason?.wireValue,
+                    harness.session.endReason?.value,
                 )
             }
             else -> error("${case.where}: \"${case.name}\" has no expectation this runner knows")
@@ -260,9 +266,9 @@ class FixturesTest {
             resolver(http).resolve(SessionAuth.AgentId("agent-1"), SessionOptions { origin = options.string("origin") })
         }.exceptionOrNull()
 
-        assertTrue("expected a FishAgentError, got $failure", failure is FishAgentError)
-        failure as FishAgentError
-        assertEquals(expected.getValue("code").jsonPrimitive.content, failure.code.wireValue)
+        assertTrue("expected a FishAgentException, got $failure", failure is FishAgentException)
+        failure as FishAgentException
+        assertEquals(expected.getValue("code").jsonPrimitive.content, failure.code.value)
         val status = expected.getValue("statusCode")
         assertEquals(if (status is JsonNull) null else status.jsonPrimitive.long.toInt(), failure.statusCode)
         checkMessage(failure.message, expected)
@@ -297,9 +303,9 @@ class FixturesTest {
             }
             "error" in expected -> {
                 val failure = outcome.exceptionOrNull()
-                assertTrue("expected a FishAgentError, got $failure", failure is FishAgentError)
-                failure as FishAgentError
-                assertEquals(expected.getValue("error").jsonPrimitive.content, failure.code.wireValue)
+                assertTrue("expected a FishAgentException, got $failure", failure is FishAgentException)
+                failure as FishAgentException
+                assertEquals(expected.getValue("error").jsonPrimitive.content, failure.code.value)
                 checkMessage(failure.message, expected)
             }
             else -> error("${case.where}: \"${case.name}\" has no expectation this runner knows")
@@ -317,7 +323,7 @@ class FixturesTest {
         harness.start(
             SessionOptions {
                 clientTools = mapOf("slow_tool" to ClientToolHandler { _, _ -> awaitCancellation() })
-                clientToolTimeoutMs = case.json.getValue("fallbackMs").jsonPrimitive.long
+                clientToolTimeout = case.json.getValue("fallbackMs").jsonPrimitive.long.milliseconds
             },
         )
         harness.transport.agent(
@@ -405,7 +411,7 @@ class FixturesTest {
         advanceTimeBy(pastEveryTimeoutMs)
         harness.settle()
 
-        val errorCodes = harness.takeEvents().filterIsInstance<ConversationEvent.Error>().map { it.error.code.wireValue }
+        val errorCodes = harness.takeEvents().filterIsInstance<ConversationEvent.Error>().map { it.error.code.value }
         val expectedCode = expected.getValue("errorCode")
         assertEquals(if (expectedCode is JsonNull) emptyList() else listOf(expectedCode.jsonPrimitive.content), errorCodes)
 
@@ -563,7 +569,7 @@ class FixturesTest {
                     step.string("status")?.let { assertEquals(at, it, session.status.name.lowercase()) }
                     step.string("mode")?.let { assertEquals(at, it, session.mode.name.lowercase()) }
                     step["endReason"]?.let { expected ->
-                        assertEquals(at, (expected as? JsonPrimitive)?.takeIf { it.isString }?.content, session.endReason?.wireValue)
+                        assertEquals(at, (expected as? JsonPrimitive)?.takeIf { it.isString }?.content, session.endReason?.value)
                     }
                 }
                 expectation != null -> error("$at: unknown expectation \"$expectation\"; update this runner")

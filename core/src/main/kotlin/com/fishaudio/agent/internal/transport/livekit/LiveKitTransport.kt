@@ -1,10 +1,20 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.transport.livekit
 
 import android.util.Log
-import com.fishaudio.agent.FishAgentError
 import com.fishaudio.agent.FishAgentErrorCode
+import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.MessageRole
 import com.fishaudio.agent.SessionToken
+import com.fishaudio.agent.internal.protocol.ClientMessages
+import com.fishaudio.agent.internal.protocol.Protocol
+import com.fishaudio.agent.internal.transport.DisconnectReasons
+import com.fishaudio.agent.internal.transport.TranscriptionSegmentUpdate
+import com.fishaudio.agent.internal.transport.Transport
+import com.fishaudio.agent.internal.transport.TransportCallbacks
+import com.fishaudio.agent.internal.transport.TransportConnectOptions
+import com.fishaudio.agent.internal.transport.TransportConnectionState
+import com.fishaudio.agent.internal.util.JsonValues
+import com.fishaudio.agent.internal.util.string
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -66,7 +76,7 @@ internal class LiveKitTransport(
         val url = sessionToken.livekitUrl
         val token = sessionToken.token
         if (url.isNullOrEmpty() || token.isNullOrEmpty()) {
-            throw FishAgentError(FishAgentErrorCode.CONNECTION_FAILED, "The session token has no LiveKit URL or join token")
+            throw FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "The session token has no LiveKit URL or join token")
         }
         callbacks = options.callbacks
         room.listener = this
@@ -80,17 +90,17 @@ internal class LiveKitTransport(
                 withTimeout(ROOM_CONNECTED_TIMEOUT_MS) { reached.await() }
             }
         } catch (cancelled: TimeoutCancellationException) {
-            throw FishAgentError(
+            throw FishAgentException(
                 FishAgentErrorCode.CONNECTION_FAILED,
                 "Could not establish the realtime session",
                 cause = cancelled,
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: FishAgentError) {
+        } catch (error: FishAgentException) {
             throw error
         } catch (error: Throwable) {
-            throw FishAgentError(
+            throw FishAgentException(
                 FishAgentErrorCode.CONNECTION_FAILED,
                 "Could not establish the realtime session",
                 cause = error,
@@ -126,7 +136,7 @@ internal class LiveKitTransport(
 
     override suspend fun sendClientEvent(message: JsonObject) {
         if (callbacks == null || room.state == RoomState.DISCONNECTED) {
-            throw FishAgentError(FishAgentErrorCode.CONNECTION_FAILED, "Session is not connected")
+            throw FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "Session is not connected")
         }
         room.publishData(JsonValues.encode(message).toByteArray(Charsets.UTF_8), Protocol.CLIENT_EVENT_TOPIC)
     }
@@ -165,7 +175,7 @@ internal class LiveKitTransport(
 
     override fun onDisconnected(reason: String) {
         connected?.completeExceptionally(
-            FishAgentError(FishAgentErrorCode.CONNECTION_FAILED, "The room disconnected while joining ($reason)"),
+            FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "The room disconnected while joining ($reason)"),
         )
         report(TransportConnectionState.DISCONNECTED, reason)
         // The call is over, whoever ended it. Free the room now: nobody calls

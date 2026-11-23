@@ -1,14 +1,24 @@
-package com.fishaudio.agent.internal
+package com.fishaudio.agent.internal.transport.livekit
 
 import com.fishaudio.agent.AgentMode
 import com.fishaudio.agent.ConversationEvent
 import com.fishaudio.agent.ConversationStatus
 import com.fishaudio.agent.EndReason
-import com.fishaudio.agent.FishAgentError
 import com.fishaudio.agent.FishAgentErrorCode
+import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.MessageRole
 import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionOptions
+import com.fishaudio.agent.internal.NOW_MS
+import com.fishaudio.agent.internal.protocol.ClientMessages
+import com.fishaudio.agent.internal.protocol.Protocol
+import com.fishaudio.agent.internal.resolver
+import com.fishaudio.agent.internal.session.AgentSession
+import com.fishaudio.agent.internal.session.SessionDependencies
+import com.fishaudio.agent.internal.util.boolean
+import com.fishaudio.agent.internal.util.number
+import com.fishaudio.agent.internal.util.string
+import com.fishaudio.agent.internal.validToken
 import java.io.IOException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -483,11 +493,11 @@ class LiveKitTransportTest {
     @Test
     fun `a microphone failure during connect fails the start and leaves the room`() = runTest {
         val stack = StackHarness(this)
-        stack.room.micError = FishAgentError(FishAgentErrorCode.MIC_PERMISSION_DENIED, "denied")
+        stack.room.micError = FishAgentException(FishAgentErrorCode.MIC_PERMISSION_DENIED, "denied")
         stack.beginStart()
         stack.room.state = RoomState.CONNECTED
         stack.room.listener!!.onConnected()
-        val error = stack.startFailure() as FishAgentError
+        val error = stack.startFailure() as FishAgentException
         assertEquals(FishAgentErrorCode.MIC_PERMISSION_DENIED, error.code)
         assertEquals("disconnect", stack.room.commands.last())
     }
@@ -497,7 +507,7 @@ class LiveKitTransportTest {
         val stack = StackHarness(this)
         stack.room.connectError = IOException("could not reach the server")
         stack.beginStart()
-        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, (stack.startFailure() as FishAgentError).code)
+        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, (stack.startFailure() as FishAgentException).code)
     }
 
     @Test
@@ -506,7 +516,7 @@ class LiveKitTransportTest {
         stack.beginStart()
         stack.room.state = RoomState.DISCONNECTED
         stack.room.listener!!.onDisconnected("JOIN_FAILURE")
-        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, (stack.startFailure() as FishAgentError).code)
+        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, (stack.startFailure() as FishAgentException).code)
     }
 
     @Test
@@ -514,7 +524,7 @@ class LiveKitTransportTest {
         val stack = StackHarness(this)
         stack.beginStart()
         advanceTimeBy(ROOM_CONNECTED_TIMEOUT_MS + 1)
-        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, (stack.startFailure() as FishAgentError).code)
+        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, (stack.startFailure() as FishAgentException).code)
         assertEquals("disconnect", stack.room.commands.last())
     }
 
@@ -600,7 +610,7 @@ class LiveKitTransportTest {
         stack.start()
         stack.transport.disconnect()
         val error = runCatching { stack.transport.sendClientEvent(ClientMessages.userActivity()) }.exceptionOrNull()
-        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, (error as FishAgentError).code)
+        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, (error as FishAgentException).code)
     }
 
     @Test

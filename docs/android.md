@@ -13,6 +13,7 @@ It has no UI. You build the screen; the SDK gives you the state to show.
 ## Requirements
 
 - **Android 7.0 (API 24) or later.** Built against API 36.
+- **Kotlin 2.1 or newer** in the app's build. The SDK is compiled with Kotlin 2.2, which older compilers cannot read.
 - **Kotlin coroutines.** State is exposed as `StateFlow`, events as `SharedFlow`.
 - **Your own backend** to create session tokens, or a public agent (see [Starting a session](#starting-a-session)). Do not ship an API key inside an app.
 - **Tested with** `io.livekit:livekit-android` 2.30.0, Android Gradle Plugin 9.2 and Gradle 9.4, on a Pixel 8 with Android 17 and an Android 16 emulator. Other versions may work but are untested.
@@ -39,7 +40,7 @@ dependencies {
 }
 ```
 
-The SDK's manifest is merged into your app. It adds the permissions a call needs (`INTERNET`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`) and the call service. Release builds need no extra R8 rules.
+The SDK's manifest is merged into your app. It adds the permissions a call needs (`INTERNET`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`) and the call service, `com.fishaudio.agent.FishCallService`. Release builds need no extra R8 rules.
 
 LiveKit's own manifest also declares the camera permission and a screen capture service, for video calls. The SDK takes both out again: a voice call uses neither, and the camera permission would hide your app from devices without a camera on Google Play. If your app uses the camera, declare `CAMERA` in its own manifest as usual; that declaration is kept.
 
@@ -71,14 +72,17 @@ conversation.startSession(SessionAuth.AgentId("your-agent-id"))
 If the agent has **Restrict origins** on, the server checks the request's `Origin` against the agent's allowed origins. An app sends none, so pass one that is on the list:
 
 ```kotlin
-conversation.startSession(SessionAuth.AgentId("your-agent-id")) {
-    origin = "https://www.example.com"
+@OptIn(ExperimentalFishAgentApi::class)
+suspend fun startRestrictedCall() {
+    conversation.startSession(SessionAuth.AgentId("your-agent-id")) {
+        origin = "https://www.example.com"
+    }
 }
 ```
 
 Without it, a restricted agent answers `origin_forbidden`.
 
-> **Experimental.** The `origin` option may change or be removed in a minor release: a dedicated way for apps to identify themselves may replace it.
+> **Experimental.** The `origin` option may change or be removed in a minor release: a dedicated way for apps to identify themselves may replace it. It is marked `@ExperimentalFishAgentApi`, and code that uses it does not compile without `@OptIn(ExperimentalFishAgentApi::class)`.
 
 Anyone with the agent ID can start sessions, billed to the agent's owner. For a production app, especially one with signed-in users, prefer your backend: it decides who gets a token and can pass `end_user_id`. [React Native SDK](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/react-native.md#public-agent) says more about what a public agent exposes; all of it applies here.
 
@@ -104,7 +108,7 @@ lifecycleScope.launch {
         viewModel.conversation.startSession(SessionAuth.Token(token))
     } catch (_: ConversationStartCancelledException) {
         // The user hung up while the call was starting.
-    } catch (error: FishAgentError) {
+    } catch (error: FishAgentException) {
         showError(error.code, error.message)
     }
 }
@@ -133,7 +137,7 @@ This is one step more than the React Native SDK, whose `startSession` asks by it
 One object for the app's calls. It can make any number of calls, one at a time.
 
 ```kotlin
-Conversation(context, defaults = SessionOptions(), mobile = MobileOptions())
+Conversation(context, defaults = SessionOptions(), options = ConversationOptions())
 ```
 
 | Member | |
@@ -146,6 +150,7 @@ Conversation(context, defaults = SessionOptions(), mobile = MobileOptions())
 | `endReason: StateFlow<EndReason?>` | Why the last call ended. |
 | `events: SharedFlow<ConversationEvent>` | What happened. Nothing is replayed; see below. |
 | `sessionId`, `isSpeaking` | |
+| `transcript: List<TranscriptSegment>` | Every transcript segment of the current or last call, in conversation order. A snapshot, later segments are not added to it. |
 | `suspend startSession(auth, configure)` | Starts a call. Returns the session ID once connected. |
 | `suspend endSession()` | Hangs up. Safe at any time. |
 | `suspend setMicMuted(muted)` | |
@@ -153,10 +158,9 @@ Conversation(context, defaults = SessionOptions(), mobile = MobileOptions())
 | `sendUserActivity()`, `interrupt()` | |
 | `setAudioOutput(route)` | `AUTO`, `SPEAKER` or `EARPIECE`, during a call or before one. |
 | `registerClientTool(name, handler)` | For the current call and every later one. |
-| `getTranscript()` | |
 | `close()` | Ends the call and releases the conversation. |
 
-`SessionOptions` has the same fields as the Web SDK's [session options](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/sessions.md): `origin`, `serverUrl`, `language`, `timezone`, `context`, `overrides`, `dynamicVariables`, `endUserId`, `metadata`, `toolEvents`, `clientTools`, `clientToolTimeoutMs` and `microphone`. `MobileOptions` adds `audioOutput` and `callNotification`.
+`SessionOptions` has the same fields as the Web SDK's [session options](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/sessions.md): `origin`, `serverUrl`, `language`, `timezone`, `context`, `overrides`, `dynamicVariables`, `endUserId`, `metadata`, `toolEvents`, `clientTools`, `clientToolTimeout` and `microphone`. `clientToolTimeout` is a `kotlin.time.Duration` (`15.seconds` by default) where the Web SDK counts milliseconds. `ConversationOptions` holds what the phone needs around calls, `audioOutput` (an `AudioOutputRoute`, in the package `com.fishaudio.agent.audio`) and `callNotification`.
 
 Options are built in a block, and a call can adjust the conversation's defaults the same way:
 
@@ -164,13 +168,13 @@ Options are built in a block, and a call can adjust the conversation's defaults 
 val conversation = Conversation(
     context,
     defaults = SessionOptions { language = "ja" },
-    mobile = MobileOptions { audioOutput = AudioOutputRoute.SPEAKER },
+    options = ConversationOptions { audioOutput = AudioOutputRoute.SPEAKER },
 )
 
 conversation.startSession(auth) { microphone = false }
 ```
 
-Inside a block, a name is the option. When a variable of yours has the same name, write `this.origin = origin`.
+Inside a block, a name is the option. When a variable of yours has the same name, write `this.origin = origin`. A nested block (`overrides = SessionOverrides { … }`) sets only its own options, and naming one of the outer block there does not compile.
 
 The same rules as the other SDKs:
 
@@ -186,7 +190,12 @@ The same rules as the other SDKs:
 
 **Threads.** Methods can be called from any thread. The flows are updated on the main thread, and client tools run there. Move slow work in a tool to another dispatcher.
 
-**Compatibility.** The public API is recorded in the repository and checked on every build. Options are built in blocks and events are made only by the SDK, so a new option or a new field on an event does not break an app built against an older version. `ConversationEvent` and the enums can gain cases in a minor release: keep an `else` branch when you switch over them.
+**Compatibility.** The public API is recorded in the repository and checked on every build. Options are built in blocks and events are made only by the SDK, so a new option or a new field on an event does not break an app built against an older version. What can gain cases in a minor release is shaped so that your code already handles a case it does not know.
+
+- **Events.** `ConversationEvent` is not a sealed class, so a `when` over events has an `else` branch.
+- **End reasons, error codes, error stages, tool sources and audio routes.** `EndReason`, `FishAgentErrorCode`, `FishAgentErrorStage`, `ToolCallSource` and `AudioOutputRoute` are classes with constants, not enums. Compare with the constants (`reason == EndReason.USER_HANGUP`) and keep an `else` branch. Their `value` is the text the API and the other SDKs use (`"user_hangup"`), which is also how this page writes them.
+
+`ConversationStatus`, `AgentMode` and `MessageRole` are enums. They are closed sets, and a minor release adds no value to them, so a `when` over one of them needs no `else` branch.
 
 **Left out.** As in the React Native SDK, the browser-only members are not there: `startAudio`, `setOutputVolume`, `setInputDevice`, `setOutputDevice`, audio levels, and the screen wake lock. There is also no `getRoom()`: no LiveKit type appears in the SDK's API, so your app can move to a newer LiveKit 2.x without the SDK changing.
 
@@ -215,7 +224,7 @@ During a call with the microphone on, the SDK runs a foreground service with an 
 
 - The service starts with the call and stops when the call ends, from either side.
 - A call started with `microphone = false` runs no service. The service starts on the first unmute. (The React Native SDK does not do this yet.)
-- Change the notification with `MobileOptions { callNotification = CallNotification { title = "…"; text = "…"; smallIcon = R.drawable.ic_call; channelName = "…" } }`. Set it to `null` to run no service at all.
+- Change the notification with `ConversationOptions { callNotification = CallNotification { title = "…"; text = "…"; smallIcon = R.drawable.ic_call; channelName = "…" } }`. Set it to `null` to run no service at all.
 - Give it a `smallIcon`: a flat, one-colour drawable. Without one the app's launcher icon is used, which Android usually shows as a plain square. `channelName` is what the user sees in the system's notification settings; translate it.
 - The notification is only visible if the app holds `POST_NOTIFICATIONS` (Android 13 and later). The service works either way. Asking for that permission is up to the app.
 - Google Play asks apps that declare a microphone foreground service to describe its use in the Play Console.
