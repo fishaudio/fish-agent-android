@@ -122,6 +122,19 @@ for (const { name, apk } of builds) {
       assert.deepEqual(logcat.events.slice(mark).filter((event) => event.startsWith("shown-error ")), []);
     });
 
+    test("hanging up while the session request is on its way ends the call and shows no error", LIMIT, async () => {
+      const mark = logcat.mark();
+      const requests = backend.requests.length;
+      await command("start-public", `slow|${backend.url}`);
+      await poll("the session request to arrive", () => backend.requests.length > requests);
+
+      await command("hangup");
+      await logcat.waitFor(/^state status=ENDED /, { from: mark, timeoutMs: 10_000 });
+      // Well before the backend gives up on the request. The hangup does not wait for it.
+      await noCallService({ timeoutMs: 6_000 });
+      assert.deepEqual(logcat.events.slice(mark).filter((event) => event.startsWith("shown-error ")), []);
+    });
+
     test("the app is still running and did not crash", LIMIT, async () => {
       assert.equal(logcat.crashed(), false, "the app crashed, see the logcat artifact");
       assert.equal(await pid(), appPid);

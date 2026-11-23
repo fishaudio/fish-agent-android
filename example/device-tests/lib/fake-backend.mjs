@@ -6,11 +6,12 @@
 //                server, so joining fails at once
 //   hanging      a session whose room accepts the connection and says nothing
 //                for a while, so the call stays connecting
+//   slow         no answer for a while, so the session request stays on its way
 import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { HOST_FROM_DEVICE } from "./device.mjs";
 
-/** How long the hanging room holds a connection before dropping it. */
+/** How long the hanging room and the slow answer hold a connection before dropping it. */
 const HANG_MS = 15_000;
 
 export async function startFakeBackend() {
@@ -41,6 +42,10 @@ export async function startFakeBackend() {
       return json(400, { message: "Not JSON" });
     }
     if (agentId === "forbidden") return json(403, { message: "Origin is not allowed for this agent" });
+    if (agentId === "slow") {
+      setTimeout(() => res.destroy(), HANG_MS).unref();
+      return;
+    }
     json(200, {
       transport: "livekit",
       session_id: "device-test",

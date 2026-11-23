@@ -4,15 +4,19 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 
 internal class HttpResponse(val status: Int, val body: String)
 
 /** The one HTTP call the SDK makes: creating a session for a public agent. A seam for tests. */
 internal fun interface HttpClient {
-    /** @throws IOException when no response arrives. */
+    /**
+     * @throws IOException when no response arrives.
+     * @throws kotlinx.coroutines.CancellationException when the caller is cancelled, whatever the request was doing.
+     */
     suspend fun post(url: String, headers: Map<String, String>, body: String): HttpResponse
 }
 
@@ -21,14 +25,23 @@ internal class UrlConnectionHttpClient(
     private val connectTimeoutMs: Int = 15_000,
     private val readTimeoutMs: Int = 30_000,
 ) : HttpClient {
-    override suspend fun post(url: String, headers: Map<String, String>, body: String): HttpResponse = coroutineScope {
+    @OptIn(DelicateCoroutinesApi::class)
+    override suspend fun post(url: String, headers: Map<String, String>, body: String): HttpResponse {
         val connection = URL(url).openConnection() as HttpURLConnection
-        val request = async(Dispatchers.IO) { send(connection, headers, body) }
+        // On purpose not a child of the caller, and its failure travels as a
+        // value. A cancelled caller (a hangup) has to leave at once, with its
+        // cancellation. A child would hold it until the blocked read returns,
+        // which on Android 7 is not when the connection is closed, and the
+        // IOException of the closed connection would then come out in place
+        // of the cancellation.
+        val request = GlobalScope.async(Dispatchers.IO) { runCatching { send(connection, headers, body) } }
         try {
-            request.await()
+            return request.await().getOrThrow()
         } catch (cancelled: CancellationException) {
-            // A blocked read does not notice cancellation. Closing the
-            // connection ends it, so a hangup does not wait out the timeout.
+            // A request that has not started yet is never sent.
+            request.cancel()
+            // Ends the blocked read where the system lets it. Elsewhere the
+            // request runs into its timeout, with nobody waiting for it.
             connection.disconnect()
             throw cancelled
         }

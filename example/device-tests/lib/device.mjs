@@ -127,8 +127,8 @@ export const foregroundCallService = () =>
   });
 
 /** The service is gone and stays gone. A stop can land before the start it follows. */
-export async function noCallService() {
-  await poll("the call service to stop", async () => (await callService()) === null);
+export async function noCallService({ timeoutMs = 15_000 } = {}) {
+  await poll("the call service to stop", async () => (await callService()) === null, { timeoutMs });
   await sleep(1_500);
   if ((await callService()) !== null) throw new Error("The call service came back after it had stopped");
 }
