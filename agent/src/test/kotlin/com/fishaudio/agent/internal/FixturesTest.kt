@@ -31,7 +31,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Runs the conformance fixtures in packages/protocol/fixtures, the same files
+ * Runs the conformance fixtures in src/test/resources/fixtures (copied from
+ * fish-agent-sdk's packages/protocol/fixtures by scripts/sync-fixtures.sh), the same files
  * the TypeScript client runs. See the README there for the format.
  *
  * The runner is strict on purpose: an unknown key or kind fails the test

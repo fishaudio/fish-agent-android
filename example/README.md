@@ -1,25 +1,25 @@
 # Fish Agent Android example
 
-One screen that starts a voice call with an agent, shows the conversation, and lets you type, mute, switch the audio output and hang up. It uses the Android SDK in [`android/`](../../android) of this repository.
+One screen that starts a voice call with an agent, shows the conversation, and lets you type, mute, switch the audio output and hang up. It uses the SDK in this repository.
 
 The app never holds the Fish API key. It asks a backend for a session token and passes the response to the SDK.
 
 ## Run it
 
-1. Start the token backend. It is the only place with the API key. The React Native example has one you can use as it is:
+1. Start the token backend. It is the only place with the API key. A small one is in [`server/`](server):
 
    ```sh
-   cd examples/react-native
-   cp server/.env.example server/.env.local   # FISH_API_KEY and FISH_AGENT_ID
-   node --env-file=server/.env.local server/index.mjs
+   cd example/server
+   cp .env.example .env.local   # FISH_API_KEY and FISH_AGENT_ID
+   node --env-file=.env.local index.mjs
    ```
 
    It listens on port 3001. The agent needs a published version.
 
-2. Open `examples/android` in Android Studio and run the `app` configuration on an emulator, or from a terminal:
+2. Open `example` in Android Studio and run the `app` configuration on an emulator, or from a terminal:
 
    ```sh
-   cd examples/android
+   cd example
    ./gradlew :app:installDebug
    ```
 
@@ -35,9 +35,10 @@ The app never holds the Fish API key. It asks a backend for a session token and 
 
 [`MainActivity.kt`](app/src/main/kotlin/com/fishaudio/agent/example/MainActivity.kt) is the whole app:
 
+- `CallViewModel` holds the `Conversation`, so a call survives the Activity being recreated (rotation, for one).
 - `startCall` asks for the microphone permission, fetches a session token and starts the call.
 - `observe` turns the conversation's flows (`status`, `mode`, `micMuted`, `messages`) into what is on screen.
-- The `get_device_info` client tool is registered when the `Conversation` is created. Add a client tool with that name to your agent to see it called.
+- The `get_device_info` client tool is passed when the `Conversation` is created. Add a client tool with that name to your agent to see it called.
 - `startPublicCall` shows a public agent, which needs no backend.
 
 Two things in the project are for development only. Remove them in an app of your own: `android:usesCleartextTraffic` in the manifest (for the local backend over plain http), and the `includeBuild` block in `settings.gradle.kts` (an app gets the SDK from Maven Central).
@@ -59,32 +60,42 @@ Commands: `start`, `start-text` (no microphone), `start-public` (text is `agentI
 
 ## What has been checked
 
-On an Android 16 emulator (API 36, arm64), on 2026-11-21, against a production agent:
+Against a production agent, on 2026-11-21.
+
+### On a Pixel 8 (Android 17)
+
+The microphone was checked by playing a sentence from a computer's speakers next to the phone and reading the user's transcript.
 
 | Check | Result |
 |---|---|
-| A call connects, the opening line plays and its transcript arrives | Pass |
+| A call connects, the opening line plays and its transcript arrives | Pass (9 of 9 calls) |
+| The microphone captures: speech near the phone arrives as the user's transcript and the agent answers it | Pass |
+| Switching the audio output during a call | Pass. Android's communication device is the speaker for `auto` and `speaker` and the earpiece for `earpiece`. Not listened to. |
+| With the app in the background, the agent still hears the user, and the microphone foreground service is running | Pass |
+| With the screen off and the phone locked, the agent still hears the user, and the service is running | Pass |
+| After hanging up, the service is gone | Pass |
+| A call started without the microphone runs no service; unmuting starts it, and speech after the unmute is transcribed and answered | Pass |
+| The microphone captures on a second call in the same app run | Pass |
+| A call ended by the backend ends the call in the app and stops the service | Pass |
+| Airplane mode for 12 seconds: reconnecting, then connected again, and the agent hears the user afterwards | Pass |
+| Airplane mode for 40 seconds: reconnecting, then connected again | Pass. The agent had given up on the silence by then and hung up shortly after, which the app reported as `agent_hangup`. |
+| The minified release build completes a call and captures the microphone | Pass |
+
+### On an Android 16 emulator (API 36, arm64)
+
+| Check | Result |
+|---|---|
 | A typed message is sent and answered | Pass |
 | Mute and unmute | Pass |
-| Switching between auto, speaker and earpiece during a call | The calls are accepted; where audio actually plays cannot be heard on an emulator |
-| With the app in the background, the microphone foreground service is running | Pass |
-| After hanging up, the service is gone | Pass |
-| A second call in the same app run | Pass |
-| A call started without the microphone runs no service; unmuting starts it | Pass |
-| A call ended by the backend ends the call in the app and stops the service | Pass |
-| Airplane mode for 12 seconds: reconnecting, then connected again | Pass |
-| The minified release build completes a call | Pass |
+| The call survives the screen rotating and turning off, and the service keeps running with the screen off | Pass |
 | A public-agent request sends `Origin` when given and leaves it out otherwise | Pass (against a local server that echoes the headers) |
 
-One start of the release build failed with a 20 second timeout in this app's own request to the local token backend, before the SDK was called. It did not happen again and the cause was not found.
+One start of the release build on the emulator failed with a 20 second timeout in this app's own request to the local token backend, before the SDK was called. It did not happen again and the cause was not found.
 
 ### Not checked yet
 
-On a physical phone, none of the above. These in particular need a phone, because an emulator cannot show them:
-
-- Audio is heard from the loudspeaker, the earpiece, and a wired or Bluetooth headset as selected.
-- The agent keeps hearing the user while the app is in the background or the screen is locked.
+- Audio was not listened to. The device Android reports for call audio was read instead.
+- A wired or Bluetooth headset. Bluetooth needs the app to hold `BLUETOOTH_CONNECT` on Android 12 and later.
 - An incoming phone call during a call: whether the microphone is released, whether the call resumes, and how it ends.
-- Moving between Wi-Fi and cellular.
-
-Also not checked: a client tool called by a real agent (the agent used has none configured; the tool path is covered by unit tests), and Bluetooth, which needs the app to hold `BLUETOOTH_CONNECT` on Android 12 and later.
+- Moving between Wi-Fi and cellular. The phone used had no cellular service.
+- A client tool called by a real agent (the agent used has none configured; the tool path is covered by unit tests).

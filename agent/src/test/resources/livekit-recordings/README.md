@@ -2,11 +2,11 @@
 
 Real event sequences from `io.livekit:livekit-android` 2.30.0, recorded on 2026-11-21 against a production agent. They are the input for the transport tests: the fake room used in those tests replays these sequences, so the tests check our logic against what LiveKit actually does on Android, not against what we assumed.
 
-**Recorded on an emulator** (Android 16, API 36, arm64). Nothing here has been checked on a physical phone yet.
+**Recorded on an emulator** (Android 16, API 36, arm64). Calls through the finished SDK were later checked on a Pixel 8, including 12 and 40 second outages (see `example/README.md`); the SDK behaved the same there. These sequences were not recorded again on the phone.
 
 ## How they were made
 
-A throwaway app joined a session with the bare LiveKit SDK, following the join order in `docs/protocol.md`, and logged every `RoomEvent`, every `lk.transcription` text stream callback and each of its own actions as one JSON line. The app is not in the repository.
+A throwaway app joined a session with the bare LiveKit SDK, following the join order in `docs/protocol.md` of [fish-agent-sdk](https://github.com/fishaudio/fish-agent-sdk), and logged every `RoomEvent`, every `lk.transcription` text stream callback and each of its own actions as one JSON line. The app is not in the repository.
 
 Each line has:
 
@@ -36,7 +36,7 @@ Session IDs, participant identities and the agent worker's name are replaced or 
 
 ## What they show
 
-These are the places where Android differs from the browser SDK that `packages/client/src/transport/livekit.ts` is written for.
+These are the places where Android differs from the browser SDK that `packages/client/src/transport/livekit.ts` in fish-agent-sdk is written for.
 
 1. **`Room.connect()` returns while the room is still `CONNECTING`.** The `Connected` event arrives 300–500 ms later.
 2. **An attribute set before `CONNECTED` is dropped without an error.** In `pending-set-before-connected.jsonl` the local participant never gets an attribute change for `"pending"`. In `pending-set-after-connected.jsonl` it arrives about 100 ms after the call. The transport has to wait for `CONNECTED` before it sets `fish.client.audio_ready`.
