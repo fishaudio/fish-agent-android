@@ -18,11 +18,13 @@ if (FishAgentPermissions.requestMicrophonePermission(activity)) {
 
 ```kotlin
 dependencies {
-    implementation("com.fishaudio.agent:agent-android:0.1.0")
+    implementation("com.fishaudio.agent:agent-android-core:0.1.0")
 }
 ```
 
 The app also needs the JitPack repository, for a dependency of LiveKit. The docs show where.
+
+`agent-android-core` is the call itself: it has no UI and does not depend on Compose. UI components, when there are any, will be artifacts of their own on top of it.
 
 - **Docs:** [`docs/android.md`](docs/android.md)
 - **Example app:** [`example`](example)
@@ -34,13 +36,13 @@ It has been checked on a Pixel 8 and an emulator. The docs list what was checked
 ## Working on it
 
 ```sh
-./gradlew :agent:testDebugUnitTest :agent:lintDebug
+./gradlew :core:testDebugUnitTest :core:lintDebug
 ```
 
 The tests run on the JVM. They include:
 
-- **Conformance fixtures** (`agent/src/test/resources/fixtures`), the test cases every Fish Agent SDK runs. They are written in [fish-agent-sdk](https://github.com/fishaudio/fish-agent-sdk/tree/main/packages/protocol/fixtures) and copied here; do not edit the copy. `scripts/sync-fixtures.sh` replaces it, and a weekly job opens a pull request when the copy is behind.
-- **Recordings** (`agent/src/test/resources/livekit-recordings`), event sequences from real calls that the transport tests replay.
+- **Conformance fixtures** (`core/src/test/resources/fixtures`), the test cases every Fish Agent SDK runs. They are written in [fish-agent-sdk](https://github.com/fishaudio/fish-agent-sdk/tree/main/packages/protocol/fixtures) and copied here; do not edit the copy. `scripts/sync-fixtures.sh` replaces it, and a weekly job opens a pull request when the copy is behind.
+- **Recordings** (`core/src/test/resources/livekit-recordings`), event sequences from real calls that the transport tests replay.
 
 Comments in the sources that name `packages/…` or `docs/protocol.md` mean files in fish-agent-sdk: the TypeScript SDK this one is ported from, and the protocol it follows.
 

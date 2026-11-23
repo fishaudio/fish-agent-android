@@ -22,17 +22,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Test
-        run: ./gradlew :agent:testDebugUnitTest
+        run: ./gradlew :core:testDebugUnitTest
 
       - name: Lint
-        run: ./gradlew :agent:lintDebug
+        run: ./gradlew :core:lintDebug
 
       - name: Build the release library
-        run: ./gradlew :agent:assembleRelease
+        run: ./gradlew :core:assembleRelease
 
       # What a release would upload, unsigned.
       - name: Build the Maven artifacts
-        run: ./gradlew :agent:publishAllPublicationsToStagingRepository
+        run: ./gradlew :core:publishAllPublicationsToStagingRepository
 
       # The example is minified with R8, so this also checks that the SDK
       # needs no extra rules in an app.

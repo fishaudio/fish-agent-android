@@ -26,6 +26,6 @@ include(":app")
 // leaves this block out and gets the SDK from Maven Central.
 includeBuild("..") {
     dependencySubstitution {
-        substitute(module("com.fishaudio.agent:agent-android")).using(project(":agent"))
+        substitute(module("com.fishaudio.agent:agent-android-core")).using(project(":core"))
     }
 }
