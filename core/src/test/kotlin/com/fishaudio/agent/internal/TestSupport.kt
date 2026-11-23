@@ -47,6 +47,9 @@ internal class FakeTransport : Transport {
     var sendError: Throwable? = null
     var sendFailures = 0
 
+    /** When set, a send waits for it: a connection that is being restored. */
+    var sendGate: CompletableDeferred<Unit>? = null
+
     /** When set, `connect()` waits for it. */
     var connectGate: CompletableDeferred<Unit>? = null
 
@@ -73,6 +76,7 @@ internal class FakeTransport : Transport {
             sendFailures -= 1
             throw sendError ?: IOException("send failed")
         }
+        sendGate?.await()
         sent.add(message)
     }
 

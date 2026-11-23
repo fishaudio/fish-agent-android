@@ -18,6 +18,8 @@ public final class com/fishaudio/agent/AudioOutputRoute : java/lang/Enum {
 
 public final class com/fishaudio/agent/CallNotification {
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChannelName ()Ljava/lang/String;
+	public final fun getSmallIcon ()I
 	public final fun getText ()Ljava/lang/String;
 	public final fun getTitle ()Ljava/lang/String;
 	public fun hashCode ()I
@@ -28,8 +30,12 @@ public final class com/fishaudio/agent/CallNotification {
 public final class com/fishaudio/agent/CallNotification$Builder {
 	public fun <init> ()V
 	public final fun build ()Lcom/fishaudio/agent/CallNotification;
+	public final fun getChannelName ()Ljava/lang/String;
+	public final fun getSmallIcon ()I
 	public final fun getText ()Ljava/lang/String;
 	public final fun getTitle ()Ljava/lang/String;
+	public final fun setChannelName (Ljava/lang/String;)V
+	public final fun setSmallIcon (I)V
 	public final fun setText (Ljava/lang/String;)V
 	public final fun setTitle (Ljava/lang/String;)V
 }

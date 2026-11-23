@@ -26,23 +26,22 @@ import com.fishaudio.agent.CallNotification
 internal class FishCallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
-    /** startForeground has run (or was refused) for this service instance. */
-    private var foregroundHandled = false
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Intents arrive in order, so a stop sent right after the start is
         // handled after the start has entered the foreground. Android crashes
         // the app when a service begun with startForegroundService stops
         // before startForeground.
         if (intent?.action == ACTION_STOP) {
-            if (foregroundHandled) stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            // A call that starts right after a hangup has sent its start
+            // before this stop is handled. That start keeps the service:
+            // stopSelf(startId) does nothing when a newer start is waiting.
+            if (!started) stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (!foregroundHandled) {
-            foregroundHandled = true
-            enterForeground(intent)
-        }
+        // Every start, not only the first one this instance sees: Android
+        // expects startForeground after each startForegroundService.
+        enterForeground(intent)
         return START_NOT_STICKY
     }
 
@@ -50,6 +49,8 @@ internal class FishCallService : Service() {
         val notification = buildNotification(
             title = intent?.getStringExtra(EXTRA_TITLE) ?: "Call in progress",
             text = intent?.getStringExtra(EXTRA_TEXT).orEmpty(),
+            smallIcon = intent?.getIntExtra(EXTRA_SMALL_ICON, 0) ?: 0,
+            channelName = intent?.getStringExtra(EXTRA_CHANNEL_NAME) ?: "Voice calls",
         )
         try {
             // The microphone type exists from Android 11 (API 30). Before that a
@@ -67,19 +68,18 @@ internal class FishCallService : Service() {
         }
     }
 
-    /** Swiping the app away ends the call; the service must not outlive it. */
+    /** The app was swiped away: no notification stays behind for a call nobody can see. */
     override fun onTaskRemoved(rootIntent: Intent?) {
         stopSelf()
     }
 
-    private fun buildNotification(title: String, text: String): Notification {
+    private fun buildNotification(title: String, text: String, smallIcon: Int, channelName: String): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
-            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-                manager.createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, "Voice calls", NotificationManager.IMPORTANCE_LOW),
-                )
-            }
+            // Creating a channel that exists only updates its name, which follows the app's language.
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, channelName, NotificationManager.IMPORTANCE_LOW),
+            )
             Notification.Builder(this, CHANNEL_ID)
         } else {
             @Suppress("DEPRECATION")
@@ -87,7 +87,7 @@ internal class FishCallService : Service() {
         }
         builder
             .setContentTitle(title)
-            .setSmallIcon(applicationInfo.icon)
+            .setSmallIcon(if (smallIcon != 0) smallIcon else applicationInfo.icon)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_CALL)
         if (text.isNotEmpty()) builder.setContentText(text)
@@ -102,6 +102,8 @@ internal class FishCallService : Service() {
         private const val ACTION_STOP = "com.fishaudio.agent.STOP_CALL_SERVICE"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_TEXT = "text"
+        private const val EXTRA_SMALL_ICON = "smallIcon"
+        private const val EXTRA_CHANNEL_NAME = "channelName"
         private const val CHANNEL_ID = "fish_agent_call"
         private const val NOTIFICATION_ID = 0x46495348 // "FISH"
 
@@ -124,6 +126,8 @@ internal class FishCallService : Service() {
                 val intent = Intent(context, FishCallService::class.java)
                     .putExtra(EXTRA_TITLE, notification.title)
                     .putExtra(EXTRA_TEXT, notification.text)
+                    .putExtra(EXTRA_SMALL_ICON, notification.smallIcon)
+                    .putExtra(EXTRA_CHANNEL_NAME, notification.channelName)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {

@@ -3,8 +3,10 @@ package com.fishaudio.agent.internal
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 internal class HttpResponse(val status: Int, val body: String)
 
@@ -19,21 +21,31 @@ internal class UrlConnectionHttpClient(
     private val connectTimeoutMs: Int = 15_000,
     private val readTimeoutMs: Int = 30_000,
 ) : HttpClient {
-    override suspend fun post(url: String, headers: Map<String, String>, body: String): HttpResponse =
-        withContext(Dispatchers.IO) {
-            val connection = URL(url).openConnection() as HttpURLConnection
-            try {
-                connection.requestMethod = "POST"
-                connection.connectTimeout = connectTimeoutMs
-                connection.readTimeout = readTimeoutMs
-                connection.doOutput = true
-                for ((name, value) in headers) connection.setRequestProperty(name, value)
-                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                val status = connection.responseCode
-                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                HttpResponse(status, stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty())
-            } finally {
-                connection.disconnect()
-            }
+    override suspend fun post(url: String, headers: Map<String, String>, body: String): HttpResponse = coroutineScope {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        val request = async(Dispatchers.IO) { send(connection, headers, body) }
+        try {
+            request.await()
+        } catch (cancelled: CancellationException) {
+            // A blocked read does not notice cancellation. Closing the
+            // connection ends it, so a hangup does not wait out the timeout.
+            connection.disconnect()
+            throw cancelled
+        }
+    }
+
+    private fun send(connection: HttpURLConnection, headers: Map<String, String>, body: String): HttpResponse =
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = connectTimeoutMs
+            connection.readTimeout = readTimeoutMs
+            connection.doOutput = true
+            for ((name, value) in headers) connection.setRequestProperty(name, value)
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            HttpResponse(status, stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty())
+        } finally {
+            connection.disconnect()
         }
 }

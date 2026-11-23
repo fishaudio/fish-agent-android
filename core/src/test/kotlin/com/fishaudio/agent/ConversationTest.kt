@@ -285,40 +285,34 @@ class ConversationTest {
     }
 
     @Test
-    fun `hanging up during a start cancels it and closes the late session`() = runTest {
+    fun `hanging up during a start stops it where it is`() = runTest {
         val (conversation, environment) = conversation()
+        // Never completed: the connect is still on its way when the user hangs up.
         environment.nextTransport.connectGate = CompletableDeferred()
         val start = async(SupervisorJob()) { conversation.startSession(auth) }
         runCurrent()
         val hangup = async { conversation.endSession() }
         runCurrent()
-        assertEquals(ConversationStatus.ENDED, conversation.status.value)
 
-        environment.transport.connectGate!!.complete(Unit)
-        hangup.await()
+        assertTrue("the hangup does not wait for the connect", hangup.isCompleted)
         assertTrue(failure { start.await() } is ConversationStartCancelledException)
-        assertEquals("the late session must be closed", 1, environment.transport.disconnectCalls)
+        assertEquals("the half-made connection is closed", 1, environment.transport.disconnectCalls)
         assertEquals(ConversationStatus.ENDED, conversation.status.value)
         assertNull(conversation.sessionId)
         assertFalse(environment.serviceRunning)
     }
 
     @Test
-    fun `a start right after hanging up on a start waits for it and then connects`() = runTest {
+    fun `a start right after hanging up on a start gets a connection of its own`() = runTest {
         val (conversation, environment) = conversation()
         environment.nextTransport.connectGate = CompletableDeferred()
         val first = async(SupervisorJob()) { conversation.startSession(auth) }
         runCurrent()
         val firstTransport = environment.transport
         launch { conversation.endSession() }
-        runCurrent()
         // Not awaited: the user taps call again at once.
         val second = async { conversation.startSession(auth) }
-        runCurrent()
-        assertEquals("the new call waits for the old start to finish", 1, environment.transports.size)
-        assertEquals(ConversationStatus.CONNECTING, conversation.status.value)
 
-        firstTransport.connectGate!!.complete(Unit)
         assertEquals("sess-1", second.await())
         assertTrue(failure { first.await() } is ConversationStartCancelledException)
         assertEquals(2, environment.transports.size)

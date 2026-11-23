@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Merged into the app. A call needs the network, the microphone, audio
          routing, and a microphone-type foreground service so capture keeps
          running when the app leaves the foreground (Android 14 and later
@@ -13,7 +14,17 @@
     <!-- Only for the call notification to be visible. The app asks for it, or not. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- LiveKit declares these for video and screen sharing, which a voice
+         call never uses. Left in, every app would declare the camera (and so
+         be hidden from devices without one on Google Play) and a screen
+         capture service it has to justify in the Play Console. -->
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" tools:node="remove" />
+
     <application>
+        <service
+            android:name="io.livekit.android.room.track.screencapture.ScreenCaptureService"
+            tools:node="remove" />
         <service
             android:name="com.fishaudio.agent.internal.FishCallService"
             android:exported="false"

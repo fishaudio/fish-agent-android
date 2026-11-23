@@ -65,7 +65,11 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             )
         },
         mobile = MobileOptions {
-            callNotification = CallNotification { title = "Fish Agent call in progress" }
+            callNotification = CallNotification {
+                title = "Fish Agent call in progress"
+                // A flat, one-colour icon. Without it Android shows the launcher icon as a square.
+                smallIcon = android.R.drawable.stat_sys_phone_call
+            }
         },
     )
 
@@ -149,6 +153,20 @@ class MainActivity : ComponentActivity() {
             } catch (_: ConversationStartCancelledException) {
             } catch (error: FishAgentError) {
                 showError("${error.code.wireValue}: ${error.message}")
+            }
+        }
+    }
+
+    /** Hangs up and calls again at once, the way a "call again" button would. */
+    private fun restartCall() {
+        lifecycleScope.launch {
+            try {
+                val token = fetchSessionToken()
+                conversation.endSession()
+                conversation.startSession(SessionAuth.Token(token))
+            } catch (_: ConversationStartCancelledException) {
+            } catch (error: Exception) {
+                showError(error.message ?: error.toString())
             }
         }
     }
@@ -343,6 +361,7 @@ class MainActivity : ComponentActivity() {
                 startPublicCall(parts[0], parts.getOrNull(1)?.ifEmpty { null }, parts.getOrNull(2)?.ifEmpty { null })
             }
             "hangup" -> endCall()
+            "restart" -> restartCall()
             "mute" -> setMuted(true)
             "unmute" -> setMuted(false)
             "msg" -> conversation.sendUserMessage(intent.getStringExtra("text").orEmpty())

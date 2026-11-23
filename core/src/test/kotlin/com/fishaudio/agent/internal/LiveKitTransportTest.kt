@@ -293,6 +293,8 @@ class LiveKitTransportTest {
         stack.beginStart()
         Recording("agent-hangup").replay(this, stack)
         assertEquals(EndReason.AGENT_HANGUP, stack.session.endReason)
+        // Nobody hangs up a call the other side ended, so the room has to be freed when it ends.
+        assertEquals("the room is released", 1, stack.room.commands.count { it == "disconnect" })
         assertEquals(
             listOf(agentOpening, "No problem. To get started, what's the name on the order and the billing ZIP code?",
                 "I'll hang up for now, but feel free to call us back anytime."),

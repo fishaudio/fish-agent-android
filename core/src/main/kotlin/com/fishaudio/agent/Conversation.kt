@@ -8,10 +8,13 @@ import com.fishaudio.agent.internal.CallSlot
 import com.fishaudio.agent.internal.ConversationEnvironment
 import com.fishaudio.agent.internal.SessionDependencies
 import kotlin.coroutines.ContinuationInterceptor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -117,7 +120,9 @@ public class Conversation internal constructor(
         var published = false
     }
 
-    // Everything below is touched on the main dispatcher only.
+    // Everything below is written on the main dispatcher only. `session` is
+    // also read by sessionId and getTranscript, from any thread.
+    @Volatile
     private var session: AgentSession? = null
     private var sessionStart: PendingStart? = null
     private var starting: PendingStart? = null
@@ -149,7 +154,16 @@ public class Conversation internal constructor(
     public suspend fun startSession(
         auth: SessionAuth,
         configure: SessionOptions.Builder.() -> Unit = {},
-    ): String = withContext(dispatcher) { beginStart(auth, configure) }.await()
+    ): String {
+        val start = withContext(dispatcher) { beginStart(auth, configure) }
+        try {
+            return start.await()
+        } catch (cancelled: CancellationException) {
+            // Either the caller's own coroutine was cancelled, or endSession or close stopped the start.
+            currentCoroutineContext().ensureActive()
+            throw ConversationStartCancelledException()
+        }
+    }
 
     private fun beginStart(auth: SessionAuth, configure: SessionOptions.Builder.() -> Unit): Deferred<String> {
         check(!closed) { "This Conversation is closed" }
@@ -289,22 +303,29 @@ public class Conversation internal constructor(
 
     /**
      * Hangs up. Safe to call at any time, also while a call is still starting:
-     * that start then fails with [ConversationStartCancelledException] and its
-     * session, if one was created, is closed. Does nothing when there is no call.
+     * that start is stopped where it is, fails with
+     * [ConversationStartCancelledException], and its session, if one was
+     * created, is closed. Does nothing when there is no call.
      */
     public suspend fun endSession(): Unit = withContext(dispatcher) {
         val pending = starting
         val current = liveSession
+        // The call being hung up. Read now: by the time the hangup is through,
+        // a new call may have started, and its service is not this one's to stop.
+        val owner = sessionStart
         if (pending != null) {
             pending.cancelled = true
             _status.value = ConversationStatus.ENDED
+            // Stops the session request or the connect where it is, before the
+            // microphone is captured. The start releases what it already holds.
+            pending.result.cancel()
         }
         try {
             current?.end()
         } finally {
             // The cancelled start releases what it holds as it finishes; its failure is its caller's to see.
             pending?.result?.join()
-            sessionStart?.let(::releasePlatform)
+            owner?.let(::releasePlatform)
         }
     }
 

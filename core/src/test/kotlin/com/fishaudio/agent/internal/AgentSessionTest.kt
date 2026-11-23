@@ -180,6 +180,30 @@ class AgentSessionTest {
         assertEquals(1, harness.transport.disconnectCalls)
     }
 
+    @Test
+    fun `a hangup does not wait for a goodbye that cannot be sent yet`() = runTest {
+        val harness = SessionHarness(this)
+        val session = harness.start()
+        harness.transport.sendGate = CompletableDeferred()
+        val hangup = async { session.end() }
+        advanceTimeBy(HANGUP_SEND_TIMEOUT_MS + 1)
+        assertTrue(hangup.isCompleted)
+        assertEquals(EndReason.USER_HANGUP, session.endReason)
+        assertEquals(1, harness.transport.disconnectCalls)
+    }
+
+    @Test
+    fun `a transcript handed out earlier does not change`() = runTest {
+        val harness = SessionHarness(this)
+        val session = harness.start()
+        harness.transport.transcription("s1", MessageRole.USER, "Hel", false)
+        val before = session.getTranscript()
+        harness.transport.transcription("s1", MessageRole.USER, "Hello", true)
+        harness.transport.transcription("s2", MessageRole.AGENT, "Hi", true)
+        assertEquals(listOf("Hel"), before.map { it.text })
+        assertEquals(listOf("Hello", "Hi"), session.getTranscript().map { it.text })
+    }
+
     // ---- microphone ----
 
     @Test

@@ -82,7 +82,7 @@ class PublicTypesTest {
 
         val mobile = MobileOptions {
             audioOutput = AudioOutputRoute.EARPIECE
-            callNotification = CallNotification { title = "Support"; text = "Tap to return" }
+            callNotification = CallNotification { title = "Support"; text = "Tap to return"; smallIcon = 7; channelName = "Calls" }
         }
         assertEquals(mobile, mobile.toBuilder().build())
         assertEquals(mobile.callNotification, mobile.callNotification?.toBuilder()?.build())

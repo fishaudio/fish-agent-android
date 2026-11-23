@@ -168,6 +168,9 @@ internal class LiveKitTransport(
             FishAgentError(FishAgentErrorCode.CONNECTION_FAILED, "The room disconnected while joining ($reason)"),
         )
         report(TransportConnectionState.DISCONNECTED, reason)
+        // The call is over, whoever ended it. Free the room now: nobody calls
+        // disconnect() on a session that has already ended.
+        room.disconnect()
     }
 
     override fun onParticipantConnected(attributes: Map<String, String>) {

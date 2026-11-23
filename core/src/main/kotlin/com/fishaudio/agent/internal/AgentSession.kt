@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 
 /** How long after connecting the agent gets to show up. Normal joins land within a couple of seconds. */
@@ -43,6 +44,9 @@ internal const val AGENT_READY_FALLBACK_MS = 8_000L
  * that never lands, end locally with the announced reason.
  */
 internal const val SESSION_ENDED_GRACE_MS = 10_000L
+
+/** How long a hangup waits for its goodbye to be sent before leaving anyway. */
+internal const val HANGUP_SEND_TIMEOUT_MS = 2_000L
 
 private const val TAG = "FishAgent"
 
@@ -98,7 +102,10 @@ internal class AgentSession private constructor(
 
     /** Text already delivered per agent segment, to work out deltas from full-text updates. */
     private val agentSegments = HashMap<String, String>()
-    private val transcript = ArrayList<TranscriptSegment>()
+
+    // Replaced, never changed in place: getTranscript is read from any thread.
+    @Volatile
+    private var transcript: List<TranscriptSegment> = emptyList()
     private val transcriptIndex = HashMap<String, Int>()
     private var typedMessageCount = 0
 
@@ -117,7 +124,7 @@ internal class AgentSession private constructor(
     val isSpeaking: Boolean get() = mode == AgentMode.SPEAKING
 
     /** Every transcript segment so far, in conversation order. */
-    fun getTranscript(): List<TranscriptSegment> = transcript.toList()
+    fun getTranscript(): List<TranscriptSegment> = transcript
 
     // ---- text and control ----
 
@@ -175,7 +182,9 @@ internal class AgentSession private constructor(
         endedByClient = true
         try {
             // A graceful hangup; the participant leaving is the runtime's fallback if this is lost.
-            transport.sendClientEvent(ClientMessages.userHangup())
+            // Bounded: while the connection is being restored a send can wait a long
+            // time, and the microphone must not stay on that long after a hangup.
+            withTimeoutOrNull(HANGUP_SEND_TIMEOUT_MS) { transport.sendClientEvent(ClientMessages.userHangup()) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
@@ -410,9 +419,9 @@ internal class AgentSession private constructor(
         val index = transcriptIndex[key]
         if (index == null) {
             transcriptIndex[key] = transcript.size
-            transcript.add(segment)
+            transcript = transcript + segment
         } else {
-            transcript[index] = segment
+            transcript = transcript.toMutableList().also { it[index] = segment }
         }
     }
 

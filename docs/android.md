@@ -41,6 +41,8 @@ dependencies {
 
 The SDK's manifest is merged into your app. It adds the permissions a call needs (`INTERNET`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`) and the call service. Release builds need no extra R8 rules.
 
+LiveKit's own manifest also declares the camera permission and a screen capture service, for video calls. The SDK takes both out again: a voice call uses neither, and the camera permission would hide your app from devices without a camera on Google Play. If your app uses the camera, declare `CAMERA` in its own manifest as usual; that declaration is kept.
+
 ## Starting a session
 
 An app starts a call in one of two ways, the same two the Web SDK offers.
@@ -122,7 +124,7 @@ Hang up with `conversation.endSession()`. The example app in [`example`](../exam
 
 `startSession` checks `RECORD_AUDIO` and does not ask for it: a permission dialog has to come from an Activity, and the SDK does not own one. Without the permission, a call that uses the microphone fails with `mic_permission_denied` before any session is created.
 
-`FishAgentPermissions.requestMicrophonePermission(activity)` shows the system dialog if needed and returns whether the app holds the permission. It can be called at any time while the Activity is started, for example from a click handler. It needs a `ComponentActivity` (`AppCompatActivity` and Compose activities are).
+`FishAgentPermissions.requestMicrophonePermission(activity)` shows the system dialog if needed and returns whether the app holds the permission. It can be called at any time while the Activity is started, for example from a click handler. It needs a `ComponentActivity` (`AppCompatActivity` and Compose activities are). If the Activity is destroyed while the dialog is showing (a rotation, for one), the answer cannot reach the call: it returns whether the permission is held at that moment, usually `false`. Ask again, or check `hasMicrophonePermission` when the new Activity starts.
 
 This is one step more than the React Native SDK, whose `startSession` asks by itself.
 
@@ -173,7 +175,7 @@ Inside a block, a name is the option. When a variable of yours has the same name
 The same rules as the other SDKs:
 
 - A second `startSession` while one is on its way, or during a live call, joins that call.
-- `endSession` during a start cancels it: `startSession` throws `ConversationStartCancelledException`, and the session, if one was created, is closed.
+- `endSession` during a start stops it where it is, before the microphone is captured if the call had not got that far: `startSession` throws `ConversationStartCancelledException`, and the session, if one was created, is closed.
 - A failed start puts `status` back to `IDLE`.
 - `sendUserMessage`, `sendUserActivity` and `interrupt` do nothing when there is no call.
 - The start belongs to the conversation. Cancelling the coroutine that called `startSession` stops the wait, not the call. Call `endSession` to hang up.
@@ -213,7 +215,8 @@ During a call with the microphone on, the SDK runs a foreground service with an 
 
 - The service starts with the call and stops when the call ends, from either side.
 - A call started with `microphone = false` runs no service. The service starts on the first unmute. (The React Native SDK does not do this yet.)
-- Change the notification's text with `MobileOptions { callNotification = CallNotification { title = "…"; text = "…" } }`. Set it to `null` to run no service at all.
+- Change the notification with `MobileOptions { callNotification = CallNotification { title = "…"; text = "…"; smallIcon = R.drawable.ic_call; channelName = "…" } }`. Set it to `null` to run no service at all.
+- Give it a `smallIcon`: a flat, one-colour drawable. Without one the app's launcher icon is used, which Android usually shows as a plain square. `channelName` is what the user sees in the system's notification settings; translate it.
 - The notification is only visible if the app holds `POST_NOTIFICATIONS` (Android 13 and later). The service works either way. Asking for that permission is up to the app.
 - Google Play asks apps that declare a microphone foreground service to describe its use in the Play Console.
 

@@ -3,9 +3,13 @@ package com.fishaudio.agent
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
@@ -40,20 +44,36 @@ public object FishAgentPermissions {
      * click handler: it does not need to be registered in `onCreate`. When the
      * user has refused before and chosen not to be asked again, the system
      * shows nothing and this returns false.
+     *
+     * If [activity] is destroyed while the dialog is showing (a rotation, for
+     * one), the answer goes to the new Activity and cannot reach this call.
+     * It then returns whether the permission is held at that moment, which is
+     * usually false: ask again, or call [hasMicrophonePermission] when the
+     * new Activity starts.
      */
     public suspend fun requestMicrophonePermission(activity: ComponentActivity): Boolean {
         if (hasMicrophonePermission(activity)) return true
         return withContext(Dispatchers.Main.immediate) {
+            if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) return@withContext false
             suspendCancellableCoroutine { continuation ->
                 var launcher: ActivityResultLauncher<String>? = null
+                var observer: LifecycleEventObserver? = null
+                fun finish(granted: Boolean?) {
+                    launcher?.unregister()
+                    observer?.let(activity.lifecycle::removeObserver)
+                    if (granted != null && continuation.isActive) continuation.resume(granted)
+                }
                 launcher = activity.activityResultRegistry.register(
                     "fish-agent-microphone-${UUID.randomUUID()}",
                     ActivityResultContracts.RequestPermission(),
-                ) { granted ->
-                    launcher?.unregister()
-                    if (continuation.isActive) continuation.resume(granted)
+                ) { granted -> finish(granted) }
+                // Without this the call would wait forever, holding the destroyed Activity.
+                observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_DESTROY) finish(hasMicrophonePermission(activity))
                 }
-                continuation.invokeOnCancellation { launcher.unregister() }
+                activity.lifecycle.addObserver(observer)
+                // Cancellation can come from any thread; the lifecycle is only touched on the main one.
+                continuation.invokeOnCancellation { Handler(Looper.getMainLooper()).post { finish(null) } }
                 launcher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }
