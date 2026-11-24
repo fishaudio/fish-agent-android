@@ -41,7 +41,3 @@ To look at what would be uploaded without uploading, this writes the artifacts t
 ```sh
 ./gradlew :core:publishAllPublicationsToStagingRepository
 ```
-
-## Not run yet
-
-Signing and the upload have not been run: there was no account or key when this was written. The first release is the first real test of the workflow.

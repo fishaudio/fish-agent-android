@@ -36,7 +36,7 @@ Then add the SDK to your app module:
 
 ```kotlin
 dependencies {
-    implementation("com.fishaudio.agent:agent-android-core:0.1.0")
+    implementation("com.fishaudio.agent:agent-android-core:1.0.0")
 }
 ```
 
