@@ -38,7 +38,7 @@ The app never holds the Fish API key. It asks a backend for a session token and 
 - `CallViewModel` holds the `Conversation`, so a call survives the Activity being recreated (rotation, for one).
 - `startCall` asks for the microphone permission, fetches a session token and starts the call.
 - `observe` turns the conversation's flows (`status`, `mode`, `micMuted`, `messages`) into what is on screen.
-- The `get_device_info` client tool is passed when the `Conversation` is created. Add a client tool with that name to your agent to see it called.
+- The `get_device_info` client tool is passed when the `Conversation` is created. Add a client tool with that name to your agent to see it called. Any other client tool your agent calls goes to the fallback tool, which answers that the example has no tool of that name.
 - `startPublicCall` shows a public agent, which needs no backend. It opts in to `ExperimentalFishAgentApi` for the `origin` option.
 
 Two things in the project are for development only. Remove them in an app of your own: `android:usesCleartextTraffic` in the manifest (for the local backend over plain http), and the `includeBuild` block in `settings.gradle.kts` (an app gets the SDK from Maven Central).

@@ -71,6 +71,11 @@ internal class SessionDependencies(
      * so the session needs no locks.
      */
     val scope: CoroutineScope,
+    /**
+     * Called with the session before it connects, so before the agent can
+     * call a tool. A change to its tools made from here on is never too late.
+     */
+    val onCreated: (AgentSession) -> Unit = {},
     /** Receives every event, synchronously, in order. */
     val onEvent: (ConversationEvent) -> Unit,
 )
@@ -153,6 +158,10 @@ internal class AgentSession private constructor(
     fun interrupt() = sendClientEvent(ClientMessages.userInterrupt())
 
     fun registerClientTool(name: String, handler: ClientToolHandler) = tools.register(name, handler)
+
+    fun unregisterClientTool(name: String) = tools.unregister(name)
+
+    fun setFallbackClientTool(handler: ClientToolHandler?) = tools.setFallback(handler)
 
     // ---- audio ----
 
@@ -499,11 +508,13 @@ internal class AgentSession private constructor(
             if (!options.microphone) session.micMuted = true
             session.tools = ClientToolDispatcher(
                 tools = options.clientTools,
-                fallbackTimeoutMs = options.clientToolTimeout.inWholeMilliseconds,
+                fallback = options.fallbackClientTool,
+                defaultTimeoutMs = options.clientToolTimeout.inWholeMilliseconds,
                 handlerScope = session.toolScope,
                 send = transport::sendClientEvent,
                 onError = { session.emit(ConversationEvent.Error(it)) },
             )
+            dependencies.onCreated(session)
 
             try {
                 transport.connect(sessionToken, TransportConnectOptions(session.Callbacks(), options.microphone))

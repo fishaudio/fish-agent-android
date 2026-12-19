@@ -72,6 +72,7 @@ public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
 	public final fun interrupt ()V
 	public final fun isSpeaking ()Z
 	public final fun registerClientTool (Ljava/lang/String;Lcom/fishaudio/agent/ClientToolHandler;)V
+	public final fun registerFallbackClientTool (Lcom/fishaudio/agent/ClientToolHandler;)V
 	public final fun sendUserActivity ()V
 	public final fun sendUserMessage (Ljava/lang/String;Z)V
 	public static synthetic fun sendUserMessage$default (Lcom/fishaudio/agent/Conversation;Ljava/lang/String;ZILjava/lang/Object;)V
@@ -79,6 +80,7 @@ public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
 	public final fun setMicMuted (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun startSession (Lcom/fishaudio/agent/SessionAuth;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun startSession$default (Lcom/fishaudio/agent/Conversation;Lcom/fishaudio/agent/SessionAuth;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun unregisterClientTool (Ljava/lang/String;)V
 }
 
 public abstract class com/fishaudio/agent/ConversationEvent {
@@ -353,6 +355,7 @@ public final class com/fishaudio/agent/SessionOptions {
 	public final fun getContext ()Lcom/fishaudio/agent/SessionContext;
 	public final fun getDynamicVariables ()Ljava/util/Map;
 	public final fun getEndUserId ()Ljava/lang/String;
+	public final fun getFallbackClientTool ()Lcom/fishaudio/agent/ClientToolHandler;
 	public final fun getLanguage ()Ljava/lang/String;
 	public final fun getMetadata ()Ljava/util/Map;
 	public final fun getMicrophone ()Z
@@ -374,6 +377,7 @@ public final class com/fishaudio/agent/SessionOptions$Builder {
 	public final fun getContext ()Lcom/fishaudio/agent/SessionContext;
 	public final fun getDynamicVariables ()Ljava/util/Map;
 	public final fun getEndUserId ()Ljava/lang/String;
+	public final fun getFallbackClientTool ()Lcom/fishaudio/agent/ClientToolHandler;
 	public final fun getLanguage ()Ljava/lang/String;
 	public final fun getMetadata ()Ljava/util/Map;
 	public final fun getMicrophone ()Z
@@ -387,6 +391,7 @@ public final class com/fishaudio/agent/SessionOptions$Builder {
 	public final fun setContext (Lcom/fishaudio/agent/SessionContext;)V
 	public final fun setDynamicVariables (Ljava/util/Map;)V
 	public final fun setEndUserId (Ljava/lang/String;)V
+	public final fun setFallbackClientTool (Lcom/fishaudio/agent/ClientToolHandler;)V
 	public final fun setLanguage (Ljava/lang/String;)V
 	public final fun setMetadata (Ljava/util/Map;)V
 	public final fun setMicrophone (Z)V

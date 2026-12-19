@@ -135,8 +135,12 @@ internal class FakeHttp(
 ) : HttpClient {
     val requests = ArrayList<CapturedRequest>()
 
+    /** When set, a request waits for it: a slow network. */
+    var gate: CompletableDeferred<Unit>? = null
+
     override suspend fun post(url: String, headers: Map<String, String>, body: String): HttpResponse {
         requests.add(CapturedRequest(url, headers, body))
+        gate?.await()
         if (networkError) throw IOException("no route to host")
         return HttpResponse(status, this.body)
     }

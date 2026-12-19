@@ -64,6 +64,12 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 },
             )
+            // Every other client tool the agent calls ends up here, with its
+            // name. An app whose tools are only known at run time would look
+            // the tool up and run it.
+            fallbackClientTool = ClientToolHandler { _, tool ->
+                "The example app has no tool named ${tool.toolName}."
+            }
         },
         options = ConversationOptions {
             callNotification = CallNotification {

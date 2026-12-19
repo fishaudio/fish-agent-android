@@ -6,8 +6,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Options for a call. With [SessionAuth.Token] only [clientTools],
- * [clientToolTimeout] and [microphone] apply: your backend chose the rest
- * when it created the session.
+ * [fallbackClientTool], [clientToolTimeout] and [microphone] apply: your
+ * backend chose the rest when it created the session.
  *
  *     SessionOptions {
  *         language = "ja"
@@ -51,6 +51,17 @@ public class SessionOptions internal constructor(builder: Builder) {
     public val toolEvents: Boolean? = builder.toolEvents
     public val clientTools: Map<String, ClientToolHandler> = builder.clientTools.toMap()
 
+    /**
+     * Answers every call to a tool that is not in [clientTools], for an app
+     * whose tools are only known at run time. The tool's name is in
+     * [ClientToolContext.toolName]. It follows the rules of any other tool:
+     * what it returns is the result, and throwing reports a failure.
+     *
+     * `null`, the default: such a call fails, and the agent is told that the
+     * tool is not registered.
+     */
+    public val fallbackClientTool: ClientToolHandler? = builder.fallbackClientTool
+
     /** How long a client tool gets when the agent does not say. The agent's own timeout wins. */
     public val clientToolTimeout: Duration = builder.clientToolTimeout
 
@@ -73,6 +84,7 @@ public class SessionOptions internal constructor(builder: Builder) {
         it.metadata = metadata
         it.toolEvents = toolEvents
         it.clientTools = clientTools
+        it.fallbackClientTool = fallbackClientTool
         it.clientToolTimeout = clientToolTimeout
         it.microphone = microphone
     }
@@ -90,18 +102,20 @@ public class SessionOptions internal constructor(builder: Builder) {
             metadata == other.metadata &&
             toolEvents == other.toolEvents &&
             clientTools == other.clientTools &&
+            fallbackClientTool == other.fallbackClientTool &&
             clientToolTimeout == other.clientToolTimeout &&
             microphone == other.microphone
 
     override fun hashCode(): Int = Objects.hash(
         origin, serverUrl, language, timezone, context, overrides, dynamicVariables,
-        endUserId, metadata, toolEvents, clientTools, clientToolTimeout, microphone,
+        endUserId, metadata, toolEvents, clientTools, fallbackClientTool, clientToolTimeout, microphone,
     )
 
     override fun toString(): String =
         "SessionOptions(origin=$origin, serverUrl=$serverUrl, language=$language, timezone=$timezone, " +
             "context=$context, overrides=$overrides, dynamicVariables=$dynamicVariables, endUserId=$endUserId, " +
             "metadata=$metadata, toolEvents=$toolEvents, clientTools=${clientTools.keys}, " +
+            "fallbackClientTool=${if (fallbackClientTool == null) "none" else "set"}, " +
             "clientToolTimeout=$clientToolTimeout, microphone=$microphone)"
 
     /** Collects the values of [SessionOptions]. Every property is described on [SessionOptions]. */
@@ -119,6 +133,7 @@ public class SessionOptions internal constructor(builder: Builder) {
         public var metadata: Map<String, Any?>? = null
         public var toolEvents: Boolean? = null
         public var clientTools: Map<String, ClientToolHandler> = emptyMap()
+        public var fallbackClientTool: ClientToolHandler? = null
         public var clientToolTimeout: Duration = 15.seconds
         public var microphone: Boolean = true
 

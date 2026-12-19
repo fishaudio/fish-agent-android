@@ -123,6 +123,15 @@ public class Conversation internal constructor(
 
         /** This start's session became the conversation's session. */
         var published = false
+
+        /**
+         * The session, from the moment it exists. That is before it connects,
+         * and the agent can call a tool before the start returns.
+         */
+        var session: AgentSession? = null
+
+        /** Changes to the tools made before [session] existed. Its options were already taken. */
+        val toolChanges = ArrayList<(AgentSession) -> Unit>()
     }
 
     // Everything below is written on the main dispatcher only. `session` is
@@ -138,6 +147,7 @@ public class Conversation internal constructor(
     private var serviceRunning = false
     private var closed = false
     private val tools = LinkedHashMap(defaults.clientTools)
+    private var fallbackTool: ClientToolHandler? = defaults.fallbackClientTool
 
     private val liveSession: AgentSession? get() = session?.takeIf { it.status != ConversationStatus.ENDED }
 
@@ -151,7 +161,8 @@ public class Conversation internal constructor(
      * the wait, not the call. Use [endSession] to hang up.
      *
      * @param configure adjusts [SessionOptions] for this call, starting from the conversation's defaults:
-     * `startSession(auth) { microphone = false }`.
+     * `startSession(auth) { microphone = false }`. Client tools set here are added to the conversation's
+     * tools for this call, and win over a tool of the same name.
      * @throws FishAgentException when the call cannot be set up. [status] goes back to `IDLE`.
      * @throws ConversationStartCancelledException when [endSession] ran while this was starting.
      * @throws IllegalStateException when another `Conversation` has a call in progress, or after [close].
@@ -178,8 +189,17 @@ public class Conversation internal constructor(
         check(CallSlot.claim(this)) {
             "Another Conversation has a call in progress. Only one call can run in an app at a time."
         }
-        // Tools registered on the conversation apply to every call; the per-call options win.
-        val sessionOptions = defaults.toBuilder().apply(configure).apply { clientTools = tools + clientTools }.build()
+        // The conversation's tools and its fallback tool apply to every call:
+        // the block starts from them, and what it sets wins for this call.
+        // Tools it names are added to the conversation's, not put in their place.
+        val sessionOptions = defaults.toBuilder()
+            .apply {
+                clientTools = tools.toMap()
+                fallbackClientTool = fallbackTool
+            }
+            .apply(configure)
+            .apply { clientTools = tools + clientTools }
+            .build()
 
         val pending = PendingStart()
         starting = pending
@@ -220,6 +240,11 @@ public class Conversation internal constructor(
                     tokens = environment.tokens,
                     scope = scope,
                     onEvent = { event -> onSessionEvent(pending, event) },
+                    onCreated = { created ->
+                        pending.session = created
+                        pending.toolChanges.forEach { change -> change(created) }
+                        pending.toolChanges.clear()
+                    },
                 ),
             )
             // endSession or close may have run while the session was being
@@ -376,11 +401,47 @@ public class Conversation internal constructor(
         }
     }
 
-    /** Registers a client tool for the current call and every later one. */
+    /** Applies a change of tools to the call that is live or still starting. Later calls read the conversation's own state. */
+    private fun changeTools(change: (AgentSession) -> Unit) {
+        val live = liveSession
+        if (live != null) return change(live)
+        val pending = starting ?: return
+        val created = pending.session
+        if (created != null) change(created) else pending.toolChanges.add(change)
+    }
+
+    /** Registers a client tool for the current call, also one that is still starting, and every later one. */
     public fun registerClientTool(name: String, handler: ClientToolHandler) {
         scope.launch {
             tools[name] = handler
-            liveSession?.registerClientTool(name, handler)
+            changeTools { it.registerClientTool(name, handler) }
+        }
+    }
+
+    /**
+     * Removes a client tool, for the current call and every later one. A call
+     * to it that is already running finishes and sends its result. Later
+     * calls go to the fallback tool when there is one (see
+     * [registerFallbackClientTool]) and fail as an unregistered tool
+     * otherwise. Does nothing when no tool has that name.
+     */
+    public fun unregisterClientTool(name: String) {
+        scope.launch {
+            tools.remove(name)
+            changeTools { it.unregisterClientTool(name) }
+        }
+    }
+
+    /**
+     * Sets the tool that answers every call to a tool with no handler of its
+     * own, for the current call and every later one. It takes the place of
+     * [SessionOptions.fallbackClientTool] from the conversation's defaults.
+     * `null` removes it.
+     */
+    public fun registerFallbackClientTool(handler: ClientToolHandler?) {
+        scope.launch {
+            fallbackTool = handler
+            changeTools { it.setFallbackClientTool(handler) }
         }
     }
 

@@ -585,4 +585,232 @@ class ConversationTest {
         runCurrent()
         assertEquals("per-call tools win", listOf("per call", "defaults"), results(environment.transport))
     }
+
+    private fun toolCall(tool: String, callId: String = "call-$tool"): JsonObject = buildJsonObject {
+        put("type", "client_tool.call")
+        put("callId", callId)
+        put("toolName", tool)
+        put("params", JsonObject(emptyMap()))
+        put("expectsResponse", true)
+    }
+
+    private fun toolResults(transport: FakeTransport): List<String?> =
+        transport.sent.filter { it.string("type") == "client_tool.result" }.map { it.string("result") }
+
+    @Test
+    fun `the fallback tool serves this call and later ones, and a call can set its own`() = runTest {
+        val (conversation, environment) = conversation(
+            defaults = SessionOptions { fallbackClientTool = ClientToolHandler { _, tool -> "defaults: ${tool.toolName}" } },
+        )
+        conversation.startSession(auth)
+        environment.transport.agent(toolCall("first"))
+        runCurrent()
+        // Replaces the one from the defaults, for the call that is running too.
+        conversation.registerFallbackClientTool { _, tool -> "registered: ${tool.toolName}" }
+        runCurrent()
+        environment.transport.agent(toolCall("second"))
+        runCurrent()
+        assertEquals(listOf("defaults: first", "registered: second"), toolResults(environment.transport))
+
+        conversation.endSession()
+        conversation.startSession(auth)
+        environment.transport.agent(toolCall("third"))
+        runCurrent()
+        assertEquals("kept for the next call", listOf("registered: third"), toolResults(environment.transport))
+
+        conversation.endSession()
+        conversation.startSession(auth) { fallbackClientTool = ClientToolHandler { _, _ -> "per call" } }
+        environment.transport.agent(toolCall("fourth"))
+        runCurrent()
+        assertEquals("the call's own fallback wins", listOf("per call"), toolResults(environment.transport))
+
+        conversation.endSession()
+        conversation.startSession(auth) { fallbackClientTool = null }
+        environment.transport.agent(toolCall("fifth"))
+        runCurrent()
+        assertEquals("a call can do without", listOf("Tool is not registered"), toolResults(environment.transport))
+    }
+
+    @Test
+    fun `removing the fallback tool makes unregistered tools fail again`() = runTest {
+        val (conversation, environment) = conversation()
+        conversation.registerFallbackClientTool { _, _ -> "fallback" }
+        conversation.startSession(auth)
+        environment.transport.agent(toolCall("first"))
+        runCurrent()
+        conversation.registerFallbackClientTool(null)
+        runCurrent()
+        environment.transport.agent(toolCall("second"))
+        runCurrent()
+        assertEquals(listOf("fallback", "Tool is not registered"), toolResults(environment.transport))
+
+        conversation.endSession()
+        conversation.startSession(auth)
+        environment.transport.agent(toolCall("third"))
+        runCurrent()
+        assertEquals(listOf("Tool is not registered"), toolResults(environment.transport))
+    }
+
+    @Test
+    fun `a removed tool is gone for this call and later ones, also one from the defaults`() = runTest {
+        val (conversation, environment) = conversation(
+            defaults = SessionOptions { clientTools = mapOf("from_defaults" to ClientToolHandler { _, _ -> "defaults" }) },
+        )
+        conversation.registerClientTool("registered") { _, _ -> "registered" }
+        conversation.startSession(auth)
+        conversation.unregisterClientTool("from_defaults")
+        conversation.unregisterClientTool("registered")
+        conversation.unregisterClientTool("never_registered")
+        runCurrent()
+        environment.transport.agent(toolCall("from_defaults"))
+        environment.transport.agent(toolCall("registered"))
+        runCurrent()
+        assertEquals(listOf("Tool is not registered", "Tool is not registered"), toolResults(environment.transport))
+
+        conversation.endSession()
+        conversation.startSession(auth)
+        environment.transport.agent(toolCall("from_defaults"))
+        environment.transport.agent(toolCall("registered"))
+        runCurrent()
+        assertEquals(
+            "still gone on the next call",
+            listOf("Tool is not registered", "Tool is not registered"),
+            toolResults(environment.transport),
+        )
+
+        // A removed tool goes to the fallback when there is one, and can be registered again.
+        conversation.registerFallbackClientTool { _, tool -> "fallback: ${tool.toolName}" }
+        conversation.registerClientTool("registered") { _, _ -> "back" }
+        runCurrent()
+        environment.transport.agent(toolCall("from_defaults", callId = "call-3"))
+        environment.transport.agent(toolCall("registered", callId = "call-4"))
+        runCurrent()
+        assertEquals(listOf("fallback: from_defaults", "back"), toolResults(environment.transport).takeLast(2))
+    }
+
+    @Test
+    fun `a tool removed during its call still sends its result`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val (conversation, environment) = conversation()
+        conversation.registerClientTool("lookup") { _, _ ->
+            gate.await()
+            "found"
+        }
+        conversation.startSession(auth)
+        environment.transport.agent(toolCall("lookup"))
+        runCurrent()
+        conversation.unregisterClientTool("lookup")
+        runCurrent()
+        assertEquals(emptyList<String?>(), toolResults(environment.transport))
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("found"), toolResults(environment.transport))
+    }
+
+    @Test
+    fun `tools changed while a call is starting apply to that call`() = runTest {
+        val (conversation, environment) = conversation(
+            defaults = SessionOptions { clientTools = mapOf("from_defaults" to ClientToolHandler { _, _ -> "defaults" }) },
+        )
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async { conversation.startSession(auth) }
+        runCurrent()
+        assertEquals(ConversationStatus.CONNECTING, conversation.status.value)
+
+        conversation.registerClientTool("late") { _, _ -> "late" }
+        conversation.unregisterClientTool("from_defaults")
+        conversation.registerFallbackClientTool { _, tool -> "fallback: ${tool.toolName}" }
+        runCurrent()
+        environment.transport.connectGate!!.complete(Unit)
+        start.await()
+
+        environment.transport.agent(toolCall("late"))
+        environment.transport.agent(toolCall("from_defaults"))
+        runCurrent()
+        assertEquals(listOf("late", "fallback: from_defaults"), toolResults(environment.transport))
+    }
+
+    @Test
+    fun `a tool call that arrives before the start returns sees the tools changed during the start`() = runTest {
+        val http = FakeHttp()
+        val (conversation, environment) = conversation(
+            environment = FakeEnvironment(this, http),
+            defaults = SessionOptions { clientTools = mapOf("from_defaults" to ClientToolHandler { _, _ -> "defaults" }) },
+        )
+        // The session request is still on its way: no session exists yet.
+        http.gate = CompletableDeferred()
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async { conversation.startSession(SessionAuth.AgentId("agent-1")) }
+        runCurrent()
+        assertEquals(1, http.requests.size)
+        assertEquals(0, environment.transports.size)
+        conversation.registerClientTool("before_the_session") { _, _ -> "early" }
+        runCurrent()
+
+        // The room is being joined. The agent is there already and calls tools.
+        http.gate!!.complete(Unit)
+        runCurrent()
+        conversation.registerClientTool("while_connecting") { _, _ -> "late" }
+        conversation.unregisterClientTool("from_defaults")
+        runCurrent()
+        assertEquals(ConversationStatus.CONNECTING, conversation.status.value)
+        environment.transport.agent(toolCall("before_the_session"))
+        environment.transport.agent(toolCall("while_connecting"))
+        environment.transport.agent(toolCall("from_defaults"))
+        runCurrent()
+        // By call, not in order: a tool that is not registered is answered without waiting for a handler.
+        assertEquals(
+            mapOf(
+                "call-before_the_session" to "early",
+                "call-while_connecting" to "late",
+                "call-from_defaults" to "Tool is not registered",
+            ),
+            environment.transport.sent
+                .filter { it.string("type") == "client_tool.result" }
+                .associate { it.string("callId") to it.string("result") },
+        )
+
+        environment.transport.connectGate!!.complete(Unit)
+        start.await()
+        assertEquals(ConversationStatus.CONNECTED, conversation.status.value)
+    }
+
+    @Test
+    fun `tools changed during a start that fails still apply to the next call, once`() = runTest {
+        val (conversation, environment) = conversation()
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async { failure { conversation.startSession(auth) } }
+        runCurrent()
+        var calls = 0
+        conversation.registerClientTool("late") { _, _ ->
+            calls += 1
+            "late"
+        }
+        runCurrent()
+        environment.transport.connectError = IOException("ice failed")
+        environment.transport.connectGate!!.complete(Unit)
+        assertTrue(start.await() is FishAgentException)
+
+        conversation.startSession(auth)
+        environment.transport.agent(toolCall("late"))
+        runCurrent()
+        assertEquals(listOf("late"), toolResults(environment.transport))
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `a tool registered under the name of a default tool replaces it on later calls too`() = runTest {
+        val (conversation, environment) = conversation(
+            defaults = SessionOptions { clientTools = mapOf("lookup" to ClientToolHandler { _, _ -> "defaults" }) },
+        )
+        conversation.registerClientTool("lookup") { _, _ -> "registered" }
+        conversation.startSession(auth)
+        environment.transport.agent(toolCall("lookup"))
+        runCurrent()
+        conversation.endSession()
+        conversation.startSession(auth)
+        environment.transport.agent(toolCall("lookup"))
+        runCurrent()
+        assertEquals(listOf("registered"), toolResults(environment.transport))
+    }
 }

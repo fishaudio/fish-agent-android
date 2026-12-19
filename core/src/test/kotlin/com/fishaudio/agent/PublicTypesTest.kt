@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -25,6 +26,7 @@ class PublicTypesTest {
         assertTrue(options.microphone)
         assertEquals(15.seconds, options.clientToolTimeout)
         assertTrue(options.clientTools.isEmpty())
+        assertNull(options.fallbackClientTool)
 
         val conversationOptions = ConversationOptions()
         assertEquals(AudioOutputRoute.AUTO, conversationOptions.audioOutput)
@@ -75,6 +77,7 @@ class PublicTypesTest {
             metadata = mapOf("plan" to "pro")
             toolEvents = false
             clientTools = mapOf("tool" to tool)
+            fallbackClientTool = tool
             clientToolTimeout = 5.seconds
             microphone = false
         }
@@ -87,6 +90,9 @@ class PublicTypesTest {
         assertEquals("fr", changed.language)
         assertEquals("user-1", changed.endUserId)
         assertNotEquals(options, changed)
+        assertSame(tool, options.toBuilder().build().fallbackClientTool)
+        assertNotEquals(options, options.toBuilder().apply { fallbackClientTool = null }.build())
+        assertTrue(options.toString(), "fallbackClientTool=set" in options.toString())
 
         val conversationOptions = ConversationOptions {
             audioOutput = AudioOutputRoute.EARPIECE

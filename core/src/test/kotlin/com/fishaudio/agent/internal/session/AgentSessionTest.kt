@@ -1,5 +1,6 @@
 package com.fishaudio.agent.internal.session
 
+import com.fishaudio.agent.ClientToolContext
 import com.fishaudio.agent.ClientToolHandler
 import com.fishaudio.agent.ConversationEvent
 import com.fishaudio.agent.ConversationStatus
@@ -30,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -302,6 +304,246 @@ class AgentSessionTest {
         harness.transport.agent(toolCall("late"))
         harness.settle()
         assertEquals("ok", harness.toolResults().single().string("result"))
+    }
+
+    // ---- the fallback tool ----
+
+    @Test
+    fun `the fallback answers a tool that is not registered and is told its name`() = runTest {
+        val harness = SessionHarness(this)
+        val seen = ArrayList<ClientToolContext>()
+        val params = ArrayList<Map<String, Any?>>()
+        harness.start(
+            SessionOptions {
+                fallbackClientTool = ClientToolHandler { arguments, context ->
+                    params.add(arguments)
+                    seen.add(context)
+                    mapOf("handledBy" to "fallback")
+                }
+            },
+        )
+        harness.takeEvents()
+        harness.transport.agent(
+            buildJsonObject {
+                put("type", "client_tool.call")
+                put("callId", "call-7")
+                put("toolName", "decided_at_run_time")
+                put("params", buildJsonObject { put("city", "Tokyo") })
+                put("expectsResponse", true)
+            },
+        )
+        harness.settle()
+        assertEquals("decided_at_run_time", seen.single().toolName)
+        assertEquals("call-7", seen.single().callId)
+        assertEquals(listOf(mapOf("city" to "Tokyo")), params)
+        val reply = harness.toolResults().single()
+        assertEquals("call-7", reply.string("callId"))
+        assertNull(reply.boolean("isError"))
+        assertEquals("fallback", (reply["result"] as JsonObject).string("handledBy"))
+        assertEquals("nothing is reported as an error", emptyList<ConversationEvent>(), harness.takeEvents())
+    }
+
+    @Test
+    fun `a registered tool wins over the fallback`() = runTest {
+        val harness = SessionHarness(this)
+        var fallbackCalls = 0
+        harness.start(
+            SessionOptions {
+                clientTools = mapOf("known" to ClientToolHandler { _, _ -> "registered" })
+                fallbackClientTool = ClientToolHandler { _, _ ->
+                    fallbackCalls += 1
+                    "fallback"
+                }
+            },
+        )
+        harness.transport.agent(toolCall("known"))
+        harness.transport.agent(toolCall("other", callId = "call-2"))
+        harness.settle()
+        assertEquals(listOf("registered", "fallback"), harness.toolResults().map { it.string("result") })
+        assertEquals(1, fallbackCalls)
+    }
+
+    @Test
+    fun `a fallback that throws reports a failure like any tool`() = runTest {
+        val harness = SessionHarness(this)
+        harness.start(SessionOptions { fallbackClientTool = ClientToolHandler { _, _ -> error("no such feature") } })
+        harness.takeEvents()
+        harness.transport.agent(toolCall("anything"))
+        harness.settle()
+        val reply = harness.toolResults().single()
+        assertEquals(true, reply.boolean("isError"))
+        assertTrue(reply.string("result"), "no such feature" in reply.string("result")!!)
+        val error = (harness.takeEvents().single() as ConversationEvent.Error).error
+        assertEquals(FishAgentErrorCode.TOOL_FAILED, error.code)
+        assertTrue(error.message, "\"anything\"" in error.message!!)
+    }
+
+    @Test
+    fun `a fallback that takes too long times out like any tool`() = runTest {
+        val harness = SessionHarness(this)
+        var cancelled = false
+        harness.start(
+            SessionOptions {
+                clientToolTimeout = 3.seconds
+                fallbackClientTool = ClientToolHandler { _, _ ->
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled = true
+                    }
+                }
+            },
+        )
+        harness.takeEvents()
+        // The agent names no timeout, so the configured one applies.
+        harness.transport.agent(toolCall("slow_one"))
+        advanceTimeBy(2_900)
+        harness.settle()
+        assertEquals(emptyList<JsonObject>(), harness.toolResults())
+        advanceTimeBy(200)
+        harness.settle()
+        assertEquals(true, harness.toolResults().single().boolean("isError"))
+        assertEquals(
+            FishAgentErrorCode.TOOL_TIMEOUT,
+            (harness.takeEvents().single() as ConversationEvent.Error).error.code,
+        )
+        assertTrue("the fallback is cancelled at the deadline", cancelled)
+    }
+
+    @Test
+    fun `a fallback that returns null sends no result value, and one that is too large is replaced by an error`() = runTest {
+        val harness = SessionHarness(this)
+        harness.start(
+            SessionOptions {
+                fallbackClientTool = ClientToolHandler { _, context ->
+                    if (context.toolName == "big") "x".repeat(70_000) else null
+                }
+            },
+        )
+        harness.takeEvents()
+        harness.transport.agent(toolCall("quiet"))
+        harness.settle()
+        val quiet = harness.toolResults().single()
+        assertFalse("result" in quiet)
+        assertNull(quiet.boolean("isError"))
+
+        harness.transport.agent(toolCall("big", callId = "call-2"))
+        harness.settle()
+        val big = harness.toolResults().last()
+        assertEquals(true, big.boolean("isError"))
+        assertTrue(big.string("result"), big.string("result")!!.startsWith("Client tool result is too large"))
+        assertEquals(
+            FishAgentErrorCode.TOOL_FAILED,
+            (harness.takeEvents().single() as ConversationEvent.Error).error.code,
+        )
+    }
+
+    @Test
+    fun `without a fallback a tool that is not registered fails`() = runTest {
+        val harness = SessionHarness(this)
+        harness.start(SessionOptions { clientTools = mapOf("known" to ClientToolHandler { _, _ -> "ok" }) })
+        harness.takeEvents()
+        harness.transport.agent(toolCall("missing"))
+        harness.settle()
+        val reply = harness.toolResults().single()
+        assertEquals(true, reply.boolean("isError"))
+        assertEquals("Tool is not registered", reply.string("result"))
+        val error = (harness.takeEvents().single() as ConversationEvent.Error).error
+        assertEquals(FishAgentErrorCode.TOOL_FAILED, error.code)
+        assertEquals("Client tool \"missing\" is not registered", error.message)
+    }
+
+    @Test
+    fun `the fallback can be set and removed during a call`() = runTest {
+        val harness = SessionHarness(this)
+        val session = harness.start()
+        session.setFallbackClientTool { _, _ -> "fallback" }
+        harness.transport.agent(toolCall("anything"))
+        harness.settle()
+        assertEquals("fallback", harness.toolResults().single().string("result"))
+
+        session.setFallbackClientTool(null)
+        harness.transport.agent(toolCall("anything", callId = "call-2"))
+        harness.settle()
+        assertEquals("Tool is not registered", harness.toolResults().last().string("result"))
+    }
+
+    @Test
+    fun `tool events are reported for a call the fallback answers`() = runTest {
+        val harness = SessionHarness(this)
+        harness.start(SessionOptions { fallbackClientTool = ClientToolHandler { _, _ -> "done" } })
+        harness.takeEvents()
+        fun toolEvent(type: String, extra: Pair<String, String>) = buildJsonObject {
+            put("type", type)
+            put("callId", "call-1")
+            put("toolName", "decided_at_run_time")
+            put("source", "client")
+            put(extra.first, extra.second)
+        }
+        harness.transport.agent(toolEvent("tool.started", "input" to "{}"))
+        harness.transport.agent(toolCall("decided_at_run_time"))
+        harness.settle()
+        harness.transport.agent(toolEvent("tool.completed", "output" to "done"))
+        val events = harness.takeEvents()
+        assertEquals("decided_at_run_time", (events[0] as ConversationEvent.ToolCallStarted).toolName)
+        assertEquals("done", (events[1] as ConversationEvent.ToolCallCompleted).output)
+        assertEquals(2, events.size)
+        assertEquals("done", harness.toolResults().single().string("result"))
+    }
+
+    // ---- removing a tool ----
+
+    @Test
+    fun `a tool removed while its call is running still answers, and the next call goes to the fallback`() = runTest {
+        val harness = SessionHarness(this)
+        val gate = CompletableDeferred<Unit>()
+        val session = harness.start(
+            SessionOptions {
+                clientTools = mapOf(
+                    "lookup" to ClientToolHandler { _, _ ->
+                        gate.await()
+                        "from the tool"
+                    },
+                )
+                fallbackClientTool = ClientToolHandler { _, _ -> "from the fallback" }
+            },
+        )
+        harness.transport.agent(toolCall("lookup"))
+        harness.settle()
+        session.unregisterClientTool("lookup")
+
+        harness.transport.agent(toolCall("lookup", callId = "call-2"))
+        harness.settle()
+        assertEquals("the second call does not wait for the first", listOf("call-2"), harness.toolResults().map { it.string("callId") })
+        assertEquals("from the fallback", harness.toolResults().single().string("result"))
+
+        gate.complete(Unit)
+        harness.settle()
+        val first = harness.toolResults().last()
+        assertEquals("call-1", first.string("callId"))
+        assertEquals("from the tool", first.string("result"))
+    }
+
+    @Test
+    fun `a removed tool fails as not registered when there is no fallback`() = runTest {
+        val harness = SessionHarness(this)
+        val session = harness.start(SessionOptions { clientTools = mapOf("lookup" to ClientToolHandler { _, _ -> "ok" }) })
+        harness.takeEvents()
+        session.unregisterClientTool("lookup")
+        session.unregisterClientTool("never_registered")
+        harness.transport.agent(toolCall("lookup"))
+        harness.settle()
+        assertEquals("Tool is not registered", harness.toolResults().single().string("result"))
+        assertEquals(
+            FishAgentErrorCode.TOOL_FAILED,
+            (harness.takeEvents().single() as ConversationEvent.Error).error.code,
+        )
+
+        // Registering it again brings it back.
+        session.registerClientTool("lookup") { _, _ -> "back" }
+        harness.transport.agent(toolCall("lookup", callId = "call-2"))
+        harness.settle()
+        assertEquals("back", harness.toolResults().last().string("result"))
     }
 
     @Test

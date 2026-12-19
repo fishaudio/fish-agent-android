@@ -39,7 +39,10 @@ internal class ClientToolCall(
  */
 internal class ClientToolDispatcher(
     tools: Map<String, ClientToolHandler>,
-    private val fallbackTimeoutMs: Long,
+    /** Answers calls to tools that are not in [tools]. Without it such a call fails. */
+    private var fallback: ClientToolHandler?,
+    /** How long a tool gets when the agent does not say. */
+    private val defaultTimeoutMs: Long,
     /** Where handlers run. Cancelled when the session ends. */
     private val handlerScope: CoroutineScope,
     private val send: suspend (JsonObject) -> Unit,
@@ -51,8 +54,18 @@ internal class ClientToolDispatcher(
         tools[name] = handler
     }
 
+    /** A call to [name] that is already running keeps its handler and still answers. */
+    fun unregister(name: String) {
+        tools.remove(name)
+    }
+
+    fun setFallback(handler: ClientToolHandler?) {
+        fallback = handler
+    }
+
     suspend fun dispatch(call: ClientToolCall) {
-        val handler = tools[call.toolName]
+        // A tool with a handler of its own never reaches the fallback.
+        val handler = tools[call.toolName] ?: fallback
         if (handler == null) {
             onError(FishAgentException(FishAgentErrorCode.TOOL_FAILED, "Client tool \"${call.toolName}\" is not registered"))
             if (call.expectsResponse) {
@@ -61,7 +74,7 @@ internal class ClientToolDispatcher(
             return
         }
 
-        val timeoutMs = timeoutFor(call.timeoutMs, fallbackTimeoutMs)
+        val timeoutMs = timeoutFor(call.timeoutMs, defaultTimeoutMs)
         // The handler runs as its own job and races the clock. `withTimeout`
         // would wait for a handler that ignores cancellation, and the agent
         // has to hear back by the deadline either way.
@@ -162,11 +175,11 @@ internal class ClientToolDispatcher(
         /**
          * The agent's own wait when the runtime sends one, minus a margin (the
          * smaller of 1 s and 10 %) so the timeout reply reaches the agent
-         * before it gives up; otherwise the configured fallback.
+         * before it gives up; otherwise the configured default.
          */
-        fun timeoutFor(fromAgentMs: Double?, fallbackMs: Long): Long {
+        fun timeoutFor(fromAgentMs: Double?, defaultMs: Long): Long {
             if (fromAgentMs == null || !fromAgentMs.isFinite() || fromAgentMs <= 0) {
-                return fallbackMs
+                return defaultMs
             }
             return max(fromAgentMs - TOOL_TIMEOUT_MARGIN_MS, fromAgentMs * 0.9).roundToLong()
         }
