@@ -62,7 +62,8 @@ private const val TAG = "FishAgent"
 
 /** Everything a session needs from outside itself. Tests replace all of it. */
 internal class SessionDependencies(
-    val createTransport: () -> Transport,
+    /** A fresh transport of the kind the session token names. Called once the token is in hand and checked. */
+    val createTransport: (SessionToken) -> Transport,
     val tokens: SessionTokenResolver,
     /**
      * Where the session runs. Single-threaded (the main dispatcher in an app):
@@ -493,7 +494,7 @@ internal class AgentSession private constructor(
          */
         suspend fun start(auth: SessionAuth, options: SessionOptions, dependencies: SessionDependencies): AgentSession {
             val sessionToken: SessionToken = dependencies.tokens.resolve(auth, options)
-            val transport = dependencies.createTransport()
+            val transport = dependencies.createTransport(sessionToken)
             val session = AgentSession(sessionToken.sessionId, transport, dependencies.scope, dependencies.onEvent)
             if (!options.microphone) session.micMuted = true
             session.tools = ClientToolDispatcher(

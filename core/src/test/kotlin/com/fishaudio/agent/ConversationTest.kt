@@ -3,13 +3,13 @@ package com.fishaudio.agent
 import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.FakeHttp
 import com.fishaudio.agent.internal.FakeTransport
-import com.fishaudio.agent.internal.platform.AudioRouter
+import com.fishaudio.agent.internal.FakeTransportPlugin
 import com.fishaudio.agent.internal.platform.CallSlot
-import com.fishaudio.agent.internal.platform.CallTransport
 import com.fishaudio.agent.internal.platform.ConversationEnvironment
 import com.fishaudio.agent.internal.resolver
 import com.fishaudio.agent.internal.transport.DisconnectReasons
 import com.fishaudio.agent.internal.transport.TransportConnectionState
+import com.fishaudio.agent.internal.transport.TransportRegistry
 import com.fishaudio.agent.internal.util.string
 import com.fishaudio.agent.internal.validToken
 import java.io.IOException
@@ -36,12 +36,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The device, faked: permission, call service, and one [FakeTransport] per call. */
+/** The device, faked: permission, call service, and a plugin that makes one [FakeTransport] per call. */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class FakeEnvironment(testScope: TestScope, http: FakeHttp = FakeHttp()) : ConversationEnvironment {
+internal class FakeEnvironment(
+    testScope: TestScope,
+    http: FakeHttp = FakeHttp(),
+    private val plugin: FakeTransportPlugin = FakeTransportPlugin(),
+) : ConversationEnvironment {
     override val scope: CoroutineScope =
         testScope.backgroundScope + SupervisorJob(testScope.backgroundScope.coroutineContext.job)
-    override val tokens = resolver(http)
+    override val transportRegistry = TransportRegistry(listOf(plugin))
+    override val tokens = resolver(http, transportRegistry)
 
     var microphoneGranted = true
     var serviceStarts = 0
@@ -51,21 +56,13 @@ internal class FakeEnvironment(testScope: TestScope, http: FakeHttp = FakeHttp()
     val notifications = ArrayList<CallNotification>()
 
     /** One per call, in order. Set [nextTransport] to prepare the next call's transport before it starts. */
-    val transports = ArrayList<FakeTransport>()
-    var nextTransport = FakeTransport()
-    val routes = ArrayList<AudioOutputRoute>()
+    val transports: List<FakeTransport> get() = plugin.transports
+    var nextTransport: FakeTransport by plugin::nextTransport
+    val routes: List<AudioOutputRoute> get() = plugin.routes
 
     val transport: FakeTransport get() = transports.last()
 
     override fun hasMicrophonePermission(): Boolean = microphoneGranted
-
-    override fun createTransport(route: AudioOutputRoute): CallTransport {
-        val created = nextTransport
-        nextTransport = FakeTransport()
-        transports.add(created)
-        routes.add(route)
-        return CallTransport(created, AudioRouter { routes.add(it) })
-    }
 
     override fun startCallService(notification: CallNotification): Boolean {
         if (serviceRefused) return false
@@ -404,6 +401,69 @@ class ConversationTest {
             listOf(ChatMessage("user-typed_1", MessageRole.USER, "where is my order?", true)),
             conversation.messages.value,
         )
+    }
+
+    // ---- transports ----
+
+    @Test
+    fun `a plugin registered under another name carries a whole call`() = runTest {
+        val environment = FakeEnvironment(this, plugin = FakeTransportPlugin("test-transport"))
+        val (conversation, _) = conversation(environment)
+        val token = SessionToken(transport = "test-transport", sessionId = "sess-7")
+
+        assertEquals("sess-7", conversation.startSession(SessionAuth.Token(token)))
+        assertEquals(ConversationStatus.CONNECTED, conversation.status.value)
+        assertEquals(1, environment.transports.size)
+        assertEquals(listOf(AudioOutputRoute.AUTO), environment.routes)
+        val transport = environment.transport
+        assertTrue("the microphone is on from the start", transport.connectOptions!!.microphone)
+
+        agentReady(transport)
+        conversation.sendUserMessage("where is my order?")
+        runCurrent()
+        assertEquals("where is my order?", transport.sent.single().string("text"))
+        transport.transcription("SG_1", MessageRole.AGENT, "It ships today", isFinal = true)
+        assertEquals(
+            listOf(
+                ChatMessage("user-typed_1", MessageRole.USER, "where is my order?", true),
+                ChatMessage("agent-SG_1", MessageRole.AGENT, "It ships today", true),
+            ),
+            conversation.messages.value,
+        )
+
+        conversation.setAudioOutput(AudioOutputRoute.SPEAKER)
+        runCurrent()
+        assertEquals(listOf(AudioOutputRoute.AUTO, AudioOutputRoute.SPEAKER), environment.routes)
+
+        conversation.endSession()
+        assertEquals(ConversationStatus.ENDED, conversation.status.value)
+        assertEquals(EndReason.USER_HANGUP, conversation.endReason.value)
+        assertEquals("user.hangup", transport.sent.last().string("type"))
+        assertEquals(1, transport.disconnectCalls)
+    }
+
+    @Test
+    fun `a token for a transport that is not registered fails before a transport is created`() = runTest {
+        val (conversation, environment) = conversation()
+        val token = SessionToken(transport = "carrier-pigeon", sessionId = "sess-1")
+        val error = failure { conversation.startSession(SessionAuth.Token(token)) } as FishAgentException
+        assertEquals(FishAgentErrorCode.UNSUPPORTED_TRANSPORT, error.code)
+        assertEquals(0, environment.transports.size)
+        assertEquals(ConversationStatus.IDLE, conversation.status.value)
+        assertFalse(environment.serviceRunning)
+
+        // The token of a registered transport still starts a call afterwards.
+        assertEquals("sess-1", conversation.startSession(auth))
+    }
+
+    @Test
+    fun `a token is served by the plugin its transport names, not by another one`() = runTest {
+        // The default plugin serves "livekit"; this token asks for it while only another one is registered.
+        val environment = FakeEnvironment(this, plugin = FakeTransportPlugin("test-transport"))
+        val (conversation, _) = conversation(environment)
+        val error = failure { conversation.startSession(auth) } as FishAgentException
+        assertEquals(FishAgentErrorCode.UNSUPPORTED_TRANSPORT, error.code)
+        assertEquals(0, environment.transports.size)
     }
 
     // ---- messages and events ----

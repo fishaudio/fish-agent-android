@@ -24,8 +24,6 @@ internal object Protocol {
     const val CLIENT_AUDIO_READY_ATTRIBUTE = "fish.client.audio_ready"
     const val CLIENT_AUDIO_READY_PENDING = "pending"
 
-    const val TRANSPORT_LIVEKIT = "livekit"
-
     const val TRANSCRIPTION_TOPIC = "lk.transcription"
     const val SEGMENT_ID_ATTRIBUTE = "lk.segment_id"
     const val TRANSCRIPTION_FINAL_ATTRIBUTE = "lk.transcription_final"

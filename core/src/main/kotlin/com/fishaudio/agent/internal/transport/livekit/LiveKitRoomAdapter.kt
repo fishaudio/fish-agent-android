@@ -4,8 +4,8 @@ import android.content.Context
 import com.fishaudio.agent.FishAgentErrorCode
 import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.audio.AudioOutputRoute
-import com.fishaudio.agent.internal.platform.AudioRouter
 import com.fishaudio.agent.internal.protocol.Protocol
+import com.fishaudio.agent.internal.transport.AudioRouter
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit

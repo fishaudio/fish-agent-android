@@ -29,4 +29,32 @@ class SourceLayoutTest {
             .toList()
         assertEquals(emptyList<String>(), offending)
     }
+
+    /**
+     * The rest of the SDK reaches a transport by the name in a session token,
+     * through the registry. Nothing else knows which transports exist, so one
+     * can be added or taken out without touching the session or the public API.
+     */
+    @Test
+    fun `only the transport registry names the livekit plugin`() {
+        val sources = File("src/main/kotlin")
+        val plugin = File(sources, "com/fishaudio/agent/internal/transport/livekit")
+        val registry = File(sources, "com/fishaudio/agent/internal/transport/TransportRegistry.kt")
+        assertTrue("run from the core module, ${registry.absolutePath} is missing", registry.isFile)
+        // Code in another package can only name the plugin's classes through its package.
+        val pluginPackage = "com.fishaudio.agent.internal.transport.livekit"
+        fun references(file: File): List<String> = file.readLines().mapIndexedNotNull { index, line ->
+            if (pluginPackage in line) "${file.relativeTo(sources)}:${index + 1} ${line.trim()}" else null
+        }
+        val offending = sources.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" && !it.startsWith(plugin) && it != registry }
+            .flatMap(::references)
+            .toList()
+        assertEquals(emptyList<String>(), offending)
+        assertEquals(
+            "the registry names the plugin once, to register it",
+            listOf("import $pluginPackage.LiveKitTransportPlugin"),
+            references(registry).map { it.substringAfter(' ') },
+        )
+    }
 }

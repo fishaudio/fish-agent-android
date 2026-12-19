@@ -82,6 +82,7 @@ These keep the inside free to change.
 
 - **Names under `com.fishaudio.agent.internal` can change at any time.** A name that something outside the SDK holds on to stays out of that package, even when the class is internal. `FishCallService` is one, since its name is in every app's merged manifest.
 - **Only `internal/transport/livekit` imports LiveKit.** A test checks it. The session talks to the interfaces in `internal/transport`, and no LiveKit type is in the public API.
+- **A call's transport is found by name.** A session token names its transport, and `TransportRegistry` maps that name to a plugin. LiveKit is the plugin for `livekit`, and only the registry names it, which a test checks. Another transport is one more plugin and one more entry there.
 
 Comments in the sources that name `packages/…` or `docs/protocol.md` mean files in fish-agent-sdk: the TypeScript SDK this one is ported from, and the protocol it follows.
 

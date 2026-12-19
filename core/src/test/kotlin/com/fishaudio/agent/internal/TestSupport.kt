@@ -4,14 +4,19 @@ import com.fishaudio.agent.ConversationEvent
 import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.SessionToken
+import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.session.AgentSession
 import com.fishaudio.agent.internal.session.SessionDependencies
 import com.fishaudio.agent.internal.session.SessionTokenResolver
+import com.fishaudio.agent.internal.transport.AudioRouter
+import com.fishaudio.agent.internal.transport.CallTransport
 import com.fishaudio.agent.internal.transport.TranscriptionSegmentUpdate
 import com.fishaudio.agent.internal.transport.Transport
 import com.fishaudio.agent.internal.transport.TransportCallbacks
 import com.fishaudio.agent.internal.transport.TransportConnectOptions
 import com.fishaudio.agent.internal.transport.TransportConnectionState
+import com.fishaudio.agent.internal.transport.TransportPlugin
+import com.fishaudio.agent.internal.transport.TransportRegistry
 import com.fishaudio.agent.internal.util.HttpClient
 import com.fishaudio.agent.internal.util.HttpResponse
 import com.fishaudio.agent.internal.util.string
@@ -99,6 +104,27 @@ internal class FakeTransport : Transport {
         callbacks!!.onTranscription(TranscriptionSegmentUpdate(segmentId, role, text, isFinal))
 }
 
+/**
+ * A plugin that hands out [FakeTransport]s. By default it stands in for the
+ * transport that [validToken] names.
+ */
+internal class FakeTransportPlugin(override val name: String = "livekit") : TransportPlugin {
+    /** One per call, in order. Set [nextTransport] to prepare the next call's transport before it starts. */
+    val transports = ArrayList<FakeTransport>()
+    var nextTransport = FakeTransport()
+
+    /** Every route asked for: the one each call started with, then each change. */
+    val routes = ArrayList<AudioOutputRoute>()
+
+    override fun createTransport(route: AudioOutputRoute): CallTransport {
+        val created = nextTransport
+        nextTransport = FakeTransport()
+        transports.add(created)
+        routes.add(route)
+        return CallTransport(created, AudioRouter { routes.add(it) })
+    }
+}
+
 internal class CapturedRequest(val url: String, val headers: Map<String, String>, val body: String)
 
 /** Answers the session request with a fixed response, or fails like a dead network. */
@@ -119,8 +145,16 @@ internal class FakeHttp(
 internal const val TEST_SDK_HEADER = "agent-android/test"
 internal const val TEST_TIMEZONE = "Asia/Tokyo"
 
-internal fun resolver(http: HttpClient = FakeHttp()): SessionTokenResolver =
-    SessionTokenResolver(http, now = { NOW_MS }, clientTimezone = { TEST_TIMEZONE }, sdkHeader = TEST_SDK_HEADER)
+internal fun resolver(
+    http: HttpClient = FakeHttp(),
+    transports: TransportRegistry = TransportRegistry(listOf(FakeTransportPlugin())),
+): SessionTokenResolver = SessionTokenResolver(
+    http,
+    now = { NOW_MS },
+    clientTimezone = { TEST_TIMEZONE },
+    sdkHeader = TEST_SDK_HEADER,
+    transports = transports,
+)
 
 /** A session wired to a [FakeTransport], with its events collected. */
 @OptIn(ExperimentalCoroutinesApi::class)

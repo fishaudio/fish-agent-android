@@ -3,11 +3,11 @@ package com.fishaudio.agent
 import android.content.Context
 import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.platform.AndroidEnvironment
-import com.fishaudio.agent.internal.platform.AudioRouter
 import com.fishaudio.agent.internal.platform.CallSlot
 import com.fishaudio.agent.internal.platform.ConversationEnvironment
 import com.fishaudio.agent.internal.session.AgentSession
 import com.fishaudio.agent.internal.session.SessionDependencies
+import com.fishaudio.agent.internal.transport.AudioRouter
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -211,8 +211,9 @@ public class Conversation internal constructor(
                 sessionOptions,
                 SessionDependencies(
                     // Created only once a session token is in hand: a failed session request costs no room.
-                    createTransport = {
-                        val call = environment.createTransport(_audioOutput.value)
+                    createTransport = { token ->
+                        val call = environment.transportRegistry.plugin(token.transport)
+                            .createTransport(_audioOutput.value)
                         if (platformOwner === pending) router = call.router
                         call.transport
                     },

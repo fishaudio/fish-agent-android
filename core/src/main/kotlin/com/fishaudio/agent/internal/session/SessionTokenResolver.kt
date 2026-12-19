@@ -6,7 +6,7 @@ import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.SessionToken
-import com.fishaudio.agent.internal.protocol.Protocol
+import com.fishaudio.agent.internal.transport.TransportRegistry
 import com.fishaudio.agent.internal.util.HttpClient
 import com.fishaudio.agent.internal.util.HttpResponse
 import com.fishaudio.agent.internal.util.Iso8601
@@ -34,6 +34,8 @@ internal class SessionTokenResolver(
     private val clientTimezone: () -> String?,
     /** The `X-Fish-SDK` header value, for example `agent-android/1.2.0`. */
     private val sdkHeader: String,
+    /** The transports this SDK can join with. A token that names another one is refused. */
+    private val transports: TransportRegistry,
 ) {
     suspend fun resolve(auth: SessionAuth, options: SessionOptions): SessionToken = when (auth) {
         is SessionAuth.Token -> validate(auth.sessionToken)
@@ -43,13 +45,8 @@ internal class SessionTokenResolver(
 
     /** The transport is checked first: an SDK that is too old should say so, whatever else is wrong. */
     fun validate(token: SessionToken): SessionToken {
-        if (token.transport != Protocol.TRANSPORT_LIVEKIT) {
-            throw FishAgentException(
-                FishAgentErrorCode.UNSUPPORTED_TRANSPORT,
-                "Session token uses transport \"${token.transport}\" which this SDK version does not " +
-                    "support; please upgrade the Fish Agent SDK",
-            )
-        }
+        // Throws for a transport no plugin serves.
+        transports.plugin(token.transport)
         // A deadline that cannot be read does not block the call: the server enforces it anyway.
         val expiresAt = token.expiresAt?.let(Iso8601::parseEpochMs)
         if (expiresAt != null && expiresAt <= now()) {

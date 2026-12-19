@@ -1,0 +1,30 @@
+package com.fishaudio.agent.internal.transport.livekit
+
+import android.content.Context
+import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.internal.transport.CallTransport
+import com.fishaudio.agent.internal.transport.TransportPlugin
+import kotlinx.coroutines.CoroutineScope
+
+/** Serves session tokens whose `transport` is `livekit`: a LiveKit room per call. */
+internal class LiveKitTransportPlugin(
+    context: Context,
+    /** The main dispatcher's scope. The room delivers what it sees on it, and the transport runs on it. */
+    private val scope: CoroutineScope,
+    /** Current time in epoch ms. */
+    private val now: () -> Long,
+) : TransportPlugin {
+    private val context = context.applicationContext
+
+    override val name: String get() = NAME
+
+    override fun createTransport(route: AudioOutputRoute): CallTransport {
+        val room = LiveKitRoomAdapter(context, scope)
+        room.route(route)
+        return CallTransport(LiveKitTransport(room, scope, now), room)
+    }
+
+    companion object {
+        const val NAME = "livekit"
+    }
+}
