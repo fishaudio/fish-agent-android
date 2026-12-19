@@ -13,12 +13,15 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.fishaudio.agent.CallNotification
 import com.fishaudio.agent.ChatMessage
 import com.fishaudio.agent.ClientToolHandler
@@ -37,7 +40,10 @@ import com.fishaudio.agent.SessionToken
 import com.fishaudio.agent.audio.AudioOutputRoute
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,6 +110,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var callButton: Button
     private lateinit var muteButton: Button
     private lateinit var routeButton: Button
+    private lateinit var agentLevel: ProgressBar
     private lateinit var input: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -251,6 +258,26 @@ class MainActivity : ComponentActivity() {
                 log("state", "status" to status.name, "mode" to mode.name, "muted" to muted, "route" to route.value, "endReason" to endReason?.value)
             }.collect {}
         }
+        // The SDK measures the level only while it is collected, so the meter
+        // collects it only while the screen is visible.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var loudest = 0f
+                launch {
+                    conversation.outputLevel.collect { level ->
+                        // Speech sits far below full scale. A square root spreads the quiet end over the bar.
+                        agentLevel.progress = (sqrt(level) * agentLevel.max).roundToInt()
+                        loudest = maxOf(loudest, level)
+                    }
+                }
+                // For scripted checks: the loudest level of each second in which the agent was heard.
+                while (true) {
+                    delay(1_000)
+                    if (loudest > 0f) log("agent-level", "loudest" to loudest)
+                    loudest = 0f
+                }
+            }
+        }
         lifecycleScope.launch {
             conversation.messages.collect { messages ->
                 messagesView.text = messages.joinToString("\n\n") { it.render() }
@@ -316,6 +343,12 @@ class MainActivity : ComponentActivity() {
                 conversation.setAudioOutput(audioRoutes[next])
             }
         }
+        agentLevel = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        val levels = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@MainActivity).apply { text = "Agent " })
+            addView(agentLevel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
         input = EditText(this).apply { hint = "Type a message" }
         val send = Button(this).apply {
             text = "Send"
@@ -340,6 +373,7 @@ class MainActivity : ComponentActivity() {
             addView(statusView)
             addView(errorView)
             addView(buttons)
+            addView(levels)
             addView(scrollView, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(composer)
         }

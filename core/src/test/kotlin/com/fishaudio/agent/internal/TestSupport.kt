@@ -9,7 +9,9 @@ import com.fishaudio.agent.internal.session.AgentSession
 import com.fishaudio.agent.internal.session.SessionDependencies
 import com.fishaudio.agent.internal.session.SessionTokenResolver
 import com.fishaudio.agent.internal.transport.AudioRouter
+import com.fishaudio.agent.internal.transport.CallAudio
 import com.fishaudio.agent.internal.transport.CallTransport
+import com.fishaudio.agent.internal.transport.PcmListener
 import com.fishaudio.agent.internal.transport.TranscriptionSegmentUpdate
 import com.fishaudio.agent.internal.transport.Transport
 import com.fishaudio.agent.internal.transport.TransportCallbacks
@@ -21,6 +23,10 @@ import com.fishaudio.agent.internal.util.HttpClient
 import com.fishaudio.agent.internal.util.HttpResponse
 import com.fishaudio.agent.internal.util.string
 import java.io.IOException
+import java.nio.ByteBuffer
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -104,6 +110,54 @@ internal class FakeTransport : Transport {
         callbacks!!.onTranscription(TranscriptionSegmentUpdate(segmentId, role, text, isFinal))
 }
 
+// ---- PCM ----
+
+internal const val TEST_SAMPLE_RATE = 48_000
+
+/**
+ * 16-bit little-endian PCM as a transport delivers it: the buffer itself is
+ * left in Java's default byte order, which is not the samples' order.
+ */
+internal fun pcm(samples: ShortArray): ByteBuffer {
+    val bytes = ByteBuffer.allocate(samples.size * 2)
+    samples.forEach { sample ->
+        bytes.put((sample.toInt() and 0xFF).toByte())
+        bytes.put((sample.toInt() shr 8).toByte())
+    }
+    bytes.flip()
+    return bytes
+}
+
+/** [millis] ms of a 1 kHz sine wave whose peak is [amplitude] of full scale, mono. Whole periods when [millis] is whole. */
+internal fun sine(amplitude: Double, millis: Int = 10, sampleRate: Int = TEST_SAMPLE_RATE): ByteBuffer =
+    pcm(ShortArray(sampleRate * millis / 1000) { index ->
+        (amplitude * Short.MAX_VALUE * sin(2 * PI * 1000 * index / sampleRate)).roundToInt().toShort()
+    })
+
+/** A call's audio the test feeds by hand. */
+internal class FakeCallAudio : CallAudio {
+    val agentListeners = ArrayList<PcmListener>()
+
+    /** How many times the agent's audio was tapped, over the whole call. */
+    var agentTaps = 0
+
+    override fun addAgentAudioListener(listener: PcmListener) {
+        agentTaps += 1
+        agentListeners.add(listener)
+    }
+
+    override fun removeAgentAudioListener(listener: PcmListener) {
+        agentListeners.remove(listener)
+    }
+
+    /** The agent's voice for [millis] ms, in 10 ms buffers as WebRTC delivers them. Amplitude 0 is silence. */
+    fun agentSpeaks(amplitude: Double, millis: Int = 30) {
+        repeat(millis / 10) {
+            agentListeners.toList().forEach { it.onPcm(sine(amplitude), TEST_SAMPLE_RATE, 1) }
+        }
+    }
+}
+
 /**
  * A plugin that hands out [FakeTransport]s. By default it stands in for the
  * transport that [validToken] names.
@@ -116,12 +170,17 @@ internal class FakeTransportPlugin(override val name: String = "livekit") : Tran
     /** Every route asked for: the one each call started with, then each change. */
     val routes = ArrayList<AudioOutputRoute>()
 
+    /** One per call, in order. With [offersAudio] off, calls get none: a transport without access to PCM. */
+    val audios = ArrayList<FakeCallAudio>()
+    var offersAudio = true
+
     override fun createTransport(route: AudioOutputRoute): CallTransport {
         val created = nextTransport
         nextTransport = FakeTransport()
         transports.add(created)
         routes.add(route)
-        return CallTransport(created, AudioRouter { routes.add(it) })
+        val audio = if (offersAudio) FakeCallAudio().also(audios::add) else null
+        return CallTransport(created, AudioRouter { routes.add(it) }, audio)
     }
 }
 

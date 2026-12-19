@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The agent's voice level.** `Conversation.outputLevel` is a `StateFlow<Float>` from 0 to 1 that follows how loud the agent's voice is, for a waveform or an orb. It is measured on the phone from the call's audio, and only while the flow is collected.
 - **A fallback client tool.** `SessionOptions { fallbackClientTool = … }` and `Conversation.registerFallbackClientTool(handler)` set one tool that answers every call to a tool with no handler of its own. The tool's name is in `ClientToolContext.toolName`. Without a fallback, such a call fails as before.
 - **`Conversation.unregisterClientTool(name)`** removes a tool, for the current call and every later one.
 - **Fixed:** a tool registered with `registerClientTool` while a call was still starting was not used in that call.

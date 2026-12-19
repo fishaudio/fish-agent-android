@@ -17,8 +17,8 @@ class SourceLayoutTest {
         val sources = File("src/main/kotlin")
         val allowed = File(sources, "com/fishaudio/agent/internal/transport/livekit")
         assertTrue("run from the core module, ${allowed.absolutePath} is missing", allowed.isDirectory)
-        // LiveKit and the audio switch library it routes audio with.
-        val livekit = Regex("""\b(io\.livekit|com\.twilio)\.""")
+        // LiveKit, its build of WebRTC, and the audio switch library it routes audio with.
+        val livekit = Regex("""\b(io\.livekit|livekit\.org|com\.twilio)\.""")
         val offending = sources.walkTopDown()
             .filter { it.isFile && it.extension == "kt" && !it.startsWith(allowed) }
             .flatMap { file ->

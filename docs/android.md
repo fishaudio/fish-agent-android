@@ -146,6 +146,7 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `mode: StateFlow<AgentMode>` | What the agent is doing. |
 | `micMuted: StateFlow<Boolean>` | |
 | `audioOutput: StateFlow<AudioOutputRoute>` | The route that was asked for, not the device audio is playing on. |
+| `outputLevel: StateFlow<Float>` | How loud the agent's voice is, from 0 to 1. Measured only while collected; see below. |
 | `messages: StateFlow<List<ChatMessage>>` | The chat log of the current call, streaming entries included (`isFinal` is false while one is streaming). It stays after the call and is emptied when the next call starts. |
 | `endReason: StateFlow<EndReason?>` | Why the last call ended. |
 | `events: SharedFlow<ConversationEvent>` | What happened. Nothing is replayed; see below. |
@@ -188,6 +189,16 @@ The same rules as the other SDKs:
 
 **Events.** `events` carries the same events as the Web SDK's [event reference](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/events.md), as subclasses of `ConversationEvent`. It replays nothing: an event emitted before you started collecting is gone, so read state from the flows. A collector that falls more than 256 events behind loses the oldest ones.
 
+**The agent's level.** `outputLevel` follows how loud the agent's voice is, for a waveform or an orb. It is the RMS of the agent's audio over the last 30 ms, measured on the phone: silence reads 0 and a full-scale sine wave 0.71. Speech stays far below full scale, so a meter usually magnifies the value. The level is measured only while the flow is collected, and it then changes about 30 times a second. It is 0 when nobody collects it (reading `value` alone always gives 0), while the agent is silent and when there is no call. Collect it only while the meter is on screen:
+
+```kotlin
+lifecycleScope.launch {
+    repeatOnLifecycle(Lifecycle.State.STARTED) {
+        conversation.outputLevel.collect { level -> orb.scaleX = 1f + level; orb.scaleY = 1f + level }
+    }
+}
+```
+
 **One call per app.** Only one call can run in a process at a time, whichever `Conversation` makes it. A second conversation's `startSession` throws `IllegalStateException` until the first call has ended. The call service and the audio session are shared by the whole process.
 
 **Threads.** Methods can be called from any thread. The flows are updated on the main thread, and client tools run there. Move slow work in a tool to another dispatcher.
@@ -199,7 +210,7 @@ The same rules as the other SDKs:
 
 `ConversationStatus`, `AgentMode` and `MessageRole` are enums. They are closed sets, and a minor release adds no value to them, so a `when` over one of them needs no `else` branch.
 
-**Left out.** As in the React Native SDK, the browser-only members are not there: `startAudio`, `setOutputVolume`, `setInputDevice`, `setOutputDevice`, audio levels, and the screen wake lock. There is also no `getRoom()`: no LiveKit type appears in the SDK's API, so your app can move to a newer LiveKit 2.x without the SDK changing.
+**Left out.** As in the React Native SDK, the browser-only members are not there: `startAudio`, `setOutputVolume`, `setInputDevice`, `setOutputDevice`, the frequency data, and the screen wake lock. The microphone's level is not there yet. The agent's level has another name: `outputLevel` is the Web SDK's `getOutputVolume()`, because on Android volume is how loud something plays. There is also no `getRoom()`: no LiveKit type appears in the SDK's API, so your app can move to a newer LiveKit 2.x without the SDK changing.
 
 ## Client tools
 
@@ -261,7 +272,7 @@ During a call with the microphone on, the SDK runs a foreground service with an 
 ## Limitations
 
 - **Not checked yet:** wired and Bluetooth headsets, an incoming phone call during a call, and moving between Wi-Fi and cellular. [`example/README.md`](../example/README.md) lists what was checked on a phone and what was not.
-- **No audio levels.** There is nothing to drive a waveform or an orb from.
+- **No microphone level.** `outputLevel` follows the agent's voice. Nothing follows the user's yet.
 - **`audioOutput` is the route that was asked for**, not the active device, and there is no event when the route changes.
 - **Bluetooth headsets need `BLUETOOTH_CONNECT`** on Android 12 and later. The SDK neither declares nor asks for it. Without it a Bluetooth headset is not seen and `AUTO` falls through to the wired headset or the loudspeaker. Bluetooth is untested.
 - **Phone calls and other audio focus changes are not handled.** What LiveKit does by default is what happens.

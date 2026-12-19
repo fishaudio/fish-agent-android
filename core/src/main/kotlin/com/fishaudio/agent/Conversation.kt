@@ -2,12 +2,15 @@ package com.fishaudio.agent
 
 import android.content.Context
 import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.internal.audio.MeasuredLevel
+import com.fishaudio.agent.internal.audio.agentLevels
 import com.fishaudio.agent.internal.platform.AndroidEnvironment
 import com.fishaudio.agent.internal.platform.CallSlot
 import com.fishaudio.agent.internal.platform.ConversationEnvironment
 import com.fishaudio.agent.internal.session.AgentSession
 import com.fishaudio.agent.internal.session.SessionDependencies
 import com.fishaudio.agent.internal.transport.AudioRouter
+import com.fishaudio.agent.internal.transport.CallAudio
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -72,6 +75,9 @@ public class Conversation internal constructor(
     private val _audioOutput = MutableStateFlow(options.audioOutput)
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     private val _endReason = MutableStateFlow<EndReason?>(null)
+
+    /** The audio of the call that holds the platform. `null` without one, and when its transport offers none. */
+    private val callAudio = MutableStateFlow<CallAudio?>(null)
     private val _events = MutableSharedFlow<ConversationEvent>(
         replay = 0,
         extraBufferCapacity = 256,
@@ -98,6 +104,19 @@ public class Conversation internal constructor(
 
     /** Why the last call ended. `null` during a call and before the first one. */
     public val endReason: StateFlow<EndReason?> = _endReason.asStateFlow()
+
+    /**
+     * How loud the agent's voice is right now, from 0 to 1, for a waveform or
+     * an orb. It is the RMS of the agent's audio over the last 30 ms: silence
+     * reads 0 and a full-scale sine wave 0.71. Speech stays far below full
+     * scale, so a meter usually magnifies the value.
+     *
+     * The level is measured only while this flow is collected, and it then
+     * changes about 30 times a second. It is 0 when nobody collects it (so
+     * reading `value` alone always gives 0), while the agent is silent and
+     * when there is no call. Stop collecting when the meter is not on screen.
+     */
+    public val outputLevel: StateFlow<Float> = MeasuredLevel(scope, callAudio) { it.agentLevels() }.flow
 
     /**
      * What happens during calls. Nothing is replayed: an event emitted before
@@ -234,7 +253,10 @@ public class Conversation internal constructor(
                     createTransport = { token ->
                         val call = environment.transportRegistry.plugin(token.transport)
                             .createTransport(_audioOutput.value)
-                        if (platformOwner === pending) router = call.router
+                        if (platformOwner === pending) {
+                            router = call.router
+                            callAudio.value = call.audio
+                        }
                         call.transport
                     },
                     tokens = environment.tokens,
@@ -317,11 +339,12 @@ public class Conversation internal constructor(
         serviceRunning = environment.startCallService(notification)
     }
 
-    /** Releases the audio route and the call service, if [owner]'s call still holds them. */
+    /** Releases the audio route, the call's audio and the call service, if [owner]'s call still holds them. */
     private fun releasePlatform(owner: PendingStart) {
         if (platformOwner === owner) {
             platformOwner = null
             router = null
+            callAudio.value = null
             if (serviceRunning) {
                 serviceRunning = false
                 environment.stopCallService()

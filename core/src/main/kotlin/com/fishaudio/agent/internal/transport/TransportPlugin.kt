@@ -13,8 +13,16 @@ internal fun interface AudioRouter {
     fun route(route: AudioOutputRoute)
 }
 
-/** A transport for one call and the handle that routes its audio. */
-internal class CallTransport(val transport: Transport, val router: AudioRouter)
+/**
+ * What one call gets from a plugin: its transport, the handle that routes its
+ * audio and, when the plugin's technology gives access to samples, its audio.
+ */
+internal class CallTransport(
+    val transport: Transport,
+    val router: AudioRouter,
+    /** `null` when the plugin has no access to PCM. Everything built on it then stays quiet, without an error. */
+    val audio: CallAudio? = null,
+)
 
 /** One kind of realtime connection, as the rest of the SDK holds it. */
 internal interface TransportPlugin {

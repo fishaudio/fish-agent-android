@@ -6,6 +6,8 @@ import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.protocol.Protocol
 import com.fishaudio.agent.internal.transport.AudioRouter
+import com.fishaudio.agent.internal.transport.CallAudio
+import com.fishaudio.agent.internal.transport.PcmListener
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
@@ -17,6 +19,7 @@ import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.LocalParticipant
 import io.livekit.android.room.track.DataPublishReliability
+import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +28,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import livekit.org.webrtc.AudioTrackSink
 
 /**
  * The real room: `io.livekit:livekit-android` behind [RoomAdapter]. It holds
@@ -37,7 +41,7 @@ internal class LiveKitRoomAdapter(
     context: Context,
     /** The main dispatcher's scope. Facts are delivered on it. */
     scope: CoroutineScope,
-) : RoomAdapter, AudioRouter {
+) : RoomAdapter, AudioRouter, CallAudio {
     private val work: CoroutineScope = scope + SupervisorJob(scope.coroutineContext.job)
 
     private val room: Room = LiveKit.create(
@@ -47,6 +51,12 @@ internal class LiveKitRoomAdapter(
     )
 
     private var released = false
+
+    /** The track that carries the agent's voice, while it is subscribed. A reconnect can replace it. */
+    private var agentTrack: RemoteAudioTrack? = null
+
+    /** What listens to the agent's voice, each with the sink that feeds it. They outlive the track. */
+    private val agentSinks = LinkedHashMap<PcmListener, AudioTrackSink>()
 
     override var listener: RoomListener? = null
 
@@ -89,6 +99,15 @@ internal class LiveKitRoomAdapter(
     }
 
     private fun deliver(event: RoomEvent) {
+        // The agent's voice is followed whether or not anybody listens to the room.
+        when (event) {
+            is RoomEvent.TrackSubscribed ->
+                if (event.publication.source == Track.Source.MICROPHONE) {
+                    (event.track as? RemoteAudioTrack)?.let(::followAgentTrack)
+                }
+            is RoomEvent.TrackUnsubscribed -> if (event.track === agentTrack) followAgentTrack(null)
+            else -> Unit
+        }
         val listener = listener ?: return
         when (event) {
             is RoomEvent.Connected -> listener.onConnected()
@@ -127,6 +146,29 @@ internal class LiveKitRoomAdapter(
             ?.let(handler::selectDevice)
     }
 
+    private fun followAgentTrack(track: RemoteAudioTrack?) {
+        val previous = agentTrack
+        if (previous === track) return
+        agentSinks.values.forEach { sink -> previous?.removeSink(sink) }
+        agentTrack = track
+        agentSinks.values.forEach { sink -> track?.addSink(sink) }
+    }
+
+    override fun addAgentAudioListener(listener: PcmListener) {
+        if (released || listener in agentSinks) return
+        // WebRTC delivers 16-bit PCM in the device's byte order, which is little-endian on every Android ABI.
+        val sink = AudioTrackSink { audioData, bitsPerSample, sampleRate, numberOfChannels, _, _ ->
+            if (bitsPerSample == 16) listener.onPcm(audioData, sampleRate, numberOfChannels)
+        }
+        agentSinks[listener] = sink
+        agentTrack?.addSink(sink)
+    }
+
+    override fun removeAgentAudioListener(listener: PcmListener) {
+        val sink = agentSinks.remove(listener) ?: return
+        agentTrack?.removeSink(sink)
+    }
+
     override suspend fun connect(url: String, token: String) {
         room.connect(url, token)
     }
@@ -134,6 +176,9 @@ internal class LiveKitRoomAdapter(
     override fun disconnect() {
         if (released) return
         released = true
+        // The sinks go first: nothing is delivered once the call is over.
+        followAgentTrack(null)
+        agentSinks.clear()
         // release() disconnects and frees the room's native resources.
         room.release()
         work.cancel()

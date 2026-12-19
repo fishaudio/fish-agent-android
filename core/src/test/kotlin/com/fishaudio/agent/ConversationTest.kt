@@ -1,6 +1,7 @@
 package com.fishaudio.agent
 
 import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.internal.FakeCallAudio
 import com.fishaudio.agent.internal.FakeHttp
 import com.fishaudio.agent.internal.FakeTransport
 import com.fishaudio.agent.internal.FakeTransportPlugin
@@ -59,6 +60,11 @@ internal class FakeEnvironment(
     val transports: List<FakeTransport> get() = plugin.transports
     var nextTransport: FakeTransport by plugin::nextTransport
     val routes: List<AudioOutputRoute> get() = plugin.routes
+
+    /** The audio of each call, in order. Empty when [offersAudio] is off. */
+    val audios: List<FakeCallAudio> get() = plugin.audios
+    var offersAudio: Boolean by plugin::offersAudio
+    val audio: FakeCallAudio get() = audios.last()
 
     val transport: FakeTransport get() = transports.last()
 

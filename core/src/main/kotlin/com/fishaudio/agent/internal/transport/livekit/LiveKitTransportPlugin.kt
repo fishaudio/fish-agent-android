@@ -21,7 +21,7 @@ internal class LiveKitTransportPlugin(
     override fun createTransport(route: AudioOutputRoute): CallTransport {
         val room = LiveKitRoomAdapter(context, scope)
         room.route(route)
-        return CallTransport(LiveKitTransport(room, scope, now), room)
+        return CallTransport(LiveKitTransport(room, scope, now), router = room, audio = room)
     }
 
     companion object {
