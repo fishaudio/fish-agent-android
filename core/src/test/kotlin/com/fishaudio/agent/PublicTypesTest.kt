@@ -1,6 +1,7 @@
 package com.fishaudio.agent
 
 import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.audio.EchoCancellationMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -32,6 +33,7 @@ class PublicTypesTest {
         assertEquals(AudioOutputRoute.AUTO, conversationOptions.audioOutput)
         assertEquals(CallNotification(), conversationOptions.callNotification)
         assertEquals("Call in progress", conversationOptions.callNotification?.title)
+        assertEquals(EchoCancellationMode.AUTO, conversationOptions.echoCancellation)
     }
 
     @Test
@@ -101,6 +103,13 @@ class PublicTypesTest {
         assertEquals(conversationOptions, conversationOptions.toBuilder().build())
         assertEquals(conversationOptions.callNotification, conversationOptions.callNotification?.toBuilder()?.build())
         assertNotEquals(conversationOptions, ConversationOptions())
+
+        val software = ConversationOptions { echoCancellation = EchoCancellationMode.SOFTWARE }
+        assertEquals(EchoCancellationMode.SOFTWARE, software.toBuilder().build().echoCancellation)
+        assertEquals(software, software.toBuilder().build())
+        assertEquals(software.hashCode(), software.toBuilder().build().hashCode())
+        assertNotEquals(software, ConversationOptions())
+        assertTrue(software.toString(), "echoCancellation=software" in software.toString())
     }
 
     @Test
@@ -160,6 +169,10 @@ class PublicTypesTest {
         assertEquals("speaker", AudioOutputRoute.SPEAKER.value)
         assertEquals("speaker", AudioOutputRoute.SPEAKER.toString())
         assertNotEquals(AudioOutputRoute.SPEAKER, AudioOutputRoute.EARPIECE)
+
+        assertEquals("auto", EchoCancellationMode.AUTO.value)
+        assertEquals("software", EchoCancellationMode.SOFTWARE.toString())
+        assertNotEquals(EchoCancellationMode.AUTO, EchoCancellationMode.SOFTWARE)
     }
 
     /** What `Intent.putExtra` and `Bundle.putSerializable` do with them. */
@@ -181,6 +194,7 @@ class PublicTypesTest {
         assertEquals(ToolCallSource.WEBHOOK, serializedCopy(ToolCallSource.WEBHOOK))
         assertEquals(ToolCallSource("newer"), serializedCopy(ToolCallSource("newer")))
         assertEquals(AudioOutputRoute.EARPIECE, serializedCopy(AudioOutputRoute.EARPIECE))
+        assertEquals(EchoCancellationMode.SOFTWARE, serializedCopy(EchoCancellationMode.SOFTWARE))
     }
 
     /**
@@ -192,6 +206,7 @@ class PublicTypesTest {
     fun `the value types fix their serialVersionUID`() {
         val types = listOf(
             EndReason::class, FishAgentErrorCode::class, FishAgentErrorStage::class, ToolCallSource::class, AudioOutputRoute::class,
+            EchoCancellationMode::class,
         )
         for (type in types) {
             assertEquals(type.simpleName, 1L, ObjectStreamClass.lookup(type.java).serialVersionUID)

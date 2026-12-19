@@ -1,6 +1,7 @@
 package com.fishaudio.agent
 
 import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.audio.EchoCancellationMode
 import java.util.Objects
 
 /**
@@ -23,24 +24,40 @@ public class ConversationOptions internal constructor(builder: Builder) {
      */
     public val callNotification: CallNotification? = builder.callNotification
 
+    /**
+     * Which echo canceller a call's microphone goes through. Leave it at
+     * [EchoCancellationMode.AUTO] unless users of some phones hear the agent
+     * cut itself off or answer its own words; [EchoCancellationMode.SOFTWARE]
+     * is for that. It applies to every call of the conversation and cannot be
+     * changed during one.
+     */
+    public val echoCancellation: EchoCancellationMode = builder.echoCancellation
+
     /** A builder that starts from these values. */
     public fun toBuilder(): Builder = Builder().also {
         it.audioOutput = audioOutput
         it.callNotification = callNotification
+        it.echoCancellation = echoCancellation
     }
 
     override fun equals(other: Any?): Boolean =
-        other is ConversationOptions && audioOutput == other.audioOutput && callNotification == other.callNotification
+        other is ConversationOptions &&
+            audioOutput == other.audioOutput &&
+            callNotification == other.callNotification &&
+            echoCancellation == other.echoCancellation
 
-    override fun hashCode(): Int = Objects.hash(audioOutput, callNotification)
+    override fun hashCode(): Int = Objects.hash(audioOutput, callNotification, echoCancellation)
 
-    override fun toString(): String = "ConversationOptions(audioOutput=$audioOutput, callNotification=$callNotification)"
+    override fun toString(): String =
+        "ConversationOptions(audioOutput=$audioOutput, callNotification=$callNotification, " +
+            "echoCancellation=$echoCancellation)"
 
     /** Collects the values of [ConversationOptions]. Every property is described on [ConversationOptions]. */
     @FishAgentDsl
     public class Builder {
         public var audioOutput: AudioOutputRoute = AudioOutputRoute.AUTO
         public var callNotification: CallNotification? = CallNotification()
+        public var echoCancellation: EchoCancellationMode = EchoCancellationMode.AUTO
 
         public fun build(): ConversationOptions = ConversationOptions(this)
     }

@@ -4,6 +4,7 @@ import android.Manifest
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
+import com.fishaudio.agent.audio.EchoCancellationMode
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -57,6 +58,26 @@ class ConversationStartTest {
     /** Gets as far as LiveKit: the room is created, which loads its native library, and then released. */
     @Test
     fun aRoomThatCannotBeReachedFailsTheStartAndLeavesNoService() {
+        val token = SessionToken.fromJson(
+            """{"transport": "livekit", "session_id": "device-test", "livekit_url": "ws://127.0.0.1:1", "token": "not-a-token"}""",
+        )
+
+        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, startAndFail(token).code)
+        assertEquals(ConversationStatus.IDLE, conversation.status.value)
+        awaitNoCallService()
+    }
+
+    /**
+     * The same, with the audio device set up for the software echo canceller:
+     * the real audio device builder takes the setting, on this Android version.
+     */
+    @Test
+    fun aRoomWithTheSoftwareEchoCancellerIsCreatedAndReleased() {
+        conversation.close()
+        conversation = Conversation(
+            targetContext,
+            options = ConversationOptions { echoCancellation = EchoCancellationMode.SOFTWARE },
+        )
         val token = SessionToken.fromJson(
             """{"transport": "livekit", "session_id": "device-test", "livekit_url": "ws://127.0.0.1:1", "token": "not-a-token"}""",
         )

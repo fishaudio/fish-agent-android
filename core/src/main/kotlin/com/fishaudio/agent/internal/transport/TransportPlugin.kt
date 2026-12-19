@@ -1,6 +1,7 @@
 package com.fishaudio.agent.internal.transport
 
 import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.audio.EchoCancellationMode
 
 // How the SDK gets a transport without knowing which one it is. A session
 // token names its transport, the registry maps that name to a plugin, and the
@@ -12,6 +13,13 @@ import com.fishaudio.agent.audio.AudioOutputRoute
 internal fun interface AudioRouter {
     fun route(route: AudioOutputRoute)
 }
+
+/**
+ * How a call captures the microphone, as far as an app has a say. It is fixed
+ * when the call starts. A plugin applies what its technology can and ignores
+ * the rest: one that captures no audio ignores all of it.
+ */
+internal class CaptureOptions(val echoCancellation: EchoCancellationMode = EchoCancellationMode.AUTO)
 
 /**
  * What one call gets from a plugin: its transport, the handle that routes its
@@ -29,6 +37,6 @@ internal interface TransportPlugin {
     /** The value of `transport` in the session tokens this plugin serves. */
     val name: String
 
-    /** A fresh transport for one call, with its audio already routed to [route]. */
-    fun createTransport(route: AudioOutputRoute): CallTransport
+    /** A fresh transport for one call, with its audio already routed to [route] and its microphone set up as [capture] says. */
+    fun createTransport(route: AudioOutputRoute, capture: CaptureOptions): CallTransport
 }

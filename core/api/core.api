@@ -193,6 +193,7 @@ public final class com/fishaudio/agent/ConversationOptions {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAudioOutput ()Lcom/fishaudio/agent/audio/AudioOutputRoute;
 	public final fun getCallNotification ()Lcom/fishaudio/agent/CallNotification;
+	public final fun getEchoCancellation ()Lcom/fishaudio/agent/audio/EchoCancellationMode;
 	public fun hashCode ()I
 	public final fun toBuilder ()Lcom/fishaudio/agent/ConversationOptions$Builder;
 	public fun toString ()Ljava/lang/String;
@@ -203,8 +204,10 @@ public final class com/fishaudio/agent/ConversationOptions$Builder {
 	public final fun build ()Lcom/fishaudio/agent/ConversationOptions;
 	public final fun getAudioOutput ()Lcom/fishaudio/agent/audio/AudioOutputRoute;
 	public final fun getCallNotification ()Lcom/fishaudio/agent/CallNotification;
+	public final fun getEchoCancellation ()Lcom/fishaudio/agent/audio/EchoCancellationMode;
 	public final fun setAudioOutput (Lcom/fishaudio/agent/audio/AudioOutputRoute;)V
 	public final fun setCallNotification (Lcom/fishaudio/agent/CallNotification;)V
+	public final fun setEchoCancellation (Lcom/fishaudio/agent/audio/EchoCancellationMode;)V
 }
 
 public final class com/fishaudio/agent/ConversationOptionsKt {
@@ -494,5 +497,18 @@ public final class com/fishaudio/agent/audio/AudioOutputRoute : java/io/Serializ
 }
 
 public final class com/fishaudio/agent/audio/AudioOutputRoute$Companion {
+}
+
+public final class com/fishaudio/agent/audio/EchoCancellationMode : java/io/Serializable {
+	public static final field AUTO Lcom/fishaudio/agent/audio/EchoCancellationMode;
+	public static final field Companion Lcom/fishaudio/agent/audio/EchoCancellationMode$Companion;
+	public static final field SOFTWARE Lcom/fishaudio/agent/audio/EchoCancellationMode;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/fishaudio/agent/audio/EchoCancellationMode$Companion {
 }
 

@@ -58,6 +58,8 @@ adb shell am start -n com.fishaudio.agent.example/.MainActivity --es cmd hangup
 
 Commands: `start`, `start-text` (no microphone), `start-public` (text is `agentId|serverUrl|origin`), `hangup`, `restart` (hang up and call again at once), `mute`, `unmute`, `msg`, `interrupt`, `route` (text is `auto`, `speaker` or `earpiece`). Grant the microphone first with `adb shell pm grant com.fishaudio.agent.example android.permission.RECORD_AUDIO`. To keep the commands in a release build, add `-PfishAgent.automation=true`.
 
+Build with `-PfishAgent.echoCancellation=software` to make calls with WebRTC's software echo canceller instead of the phone's own.
+
 [`device-tests`](device-tests) runs checks like these by itself on an emulator, in CI and on your machine. The repository's README says how.
 
 ## What has been checked
@@ -98,6 +100,7 @@ One start of the release build on the emulator failed with a 20 second timeout i
 
 - Audio was not listened to. The device Android reports for call audio was read instead.
 - The level meter for the agent's voice. Its arithmetic and its wiring to a call are covered by unit tests; it has not been watched during a call.
+- A call with the software echo canceller. An emulator test creates and releases a room set up for it; nobody has listened to such a call.
 - A wired or Bluetooth headset. Bluetooth needs the app to hold `BLUETOOTH_CONNECT` on Android 12 and later.
 - An incoming phone call during a call: whether the microphone is released, whether the call resumes, and how it ends.
 - Moving between Wi-Fi and cellular. The phone used had no cellular service.

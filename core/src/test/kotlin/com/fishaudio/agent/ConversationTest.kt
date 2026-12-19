@@ -1,6 +1,7 @@
 package com.fishaudio.agent
 
 import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.audio.EchoCancellationMode
 import com.fishaudio.agent.internal.FakeCallAudio
 import com.fishaudio.agent.internal.FakeHttp
 import com.fishaudio.agent.internal.FakeTransport
@@ -8,6 +9,7 @@ import com.fishaudio.agent.internal.FakeTransportPlugin
 import com.fishaudio.agent.internal.platform.CallSlot
 import com.fishaudio.agent.internal.platform.ConversationEnvironment
 import com.fishaudio.agent.internal.resolver
+import com.fishaudio.agent.internal.transport.CaptureOptions
 import com.fishaudio.agent.internal.transport.DisconnectReasons
 import com.fishaudio.agent.internal.transport.TransportConnectionState
 import com.fishaudio.agent.internal.transport.TransportRegistry
@@ -60,6 +62,7 @@ internal class FakeEnvironment(
     val transports: List<FakeTransport> get() = plugin.transports
     var nextTransport: FakeTransport by plugin::nextTransport
     val routes: List<AudioOutputRoute> get() = plugin.routes
+    val captures: List<CaptureOptions> get() = plugin.captures
 
     /** The audio of each call, in order. Empty when [offersAudio] is off. */
     val audios: List<FakeCallAudio> get() = plugin.audios
@@ -559,6 +562,45 @@ class ConversationTest {
         assertEquals("the ended call's audio is not touched", 2, environment.routes.size)
         conversation.startSession(auth)
         assertEquals(AudioOutputRoute.SPEAKER, environment.routes.last())
+    }
+
+    @Test
+    fun `a call's microphone is set up as the conversation's options say`() = runTest {
+        val (conversation, environment) = conversation(
+            options = ConversationOptions { echoCancellation = EchoCancellationMode.SOFTWARE },
+        )
+        assertEquals("nothing is set up before a call", 0, environment.captures.size)
+
+        conversation.startSession(auth)
+        assertEquals(EchoCancellationMode.SOFTWARE, environment.captures.single().echoCancellation)
+
+        conversation.endSession()
+        conversation.startSession(auth)
+        assertEquals("every call of the conversation", 2, environment.captures.size)
+        assertEquals(EchoCancellationMode.SOFTWARE, environment.captures.last().echoCancellation)
+    }
+
+    @Test
+    fun `without the option a call's microphone is set up as before`() = runTest {
+        val (conversation, environment) = conversation()
+        conversation.startSession(auth)
+        assertEquals(EchoCancellationMode.AUTO, environment.captures.single().echoCancellation)
+    }
+
+    @Test
+    fun `a transport that captures no audio ignores the echo cancellation mode`() = runTest {
+        // The fake transport has no audio device at all. The option changes nothing about its call.
+        val (conversation, environment) = conversation(
+            options = ConversationOptions { echoCancellation = EchoCancellationMode.SOFTWARE },
+        )
+        assertEquals("sess-1", conversation.startSession(auth))
+        assertEquals(ConversationStatus.CONNECTED, conversation.status.value)
+        assertFalse(conversation.micMuted.value)
+        environment.transport.transcription("s1", MessageRole.USER, "hello", isFinal = true)
+        runCurrent()
+        assertEquals(listOf("hello"), conversation.messages.value.map { it.text })
+        conversation.endSession()
+        assertEquals(ConversationStatus.ENDED, conversation.status.value)
     }
 
     @Test

@@ -163,7 +163,7 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `registerFallbackClientTool(handler)` | The tool for calls to tools that have no handler of their own. `null` removes it. |
 | `close()` | Ends the call and releases the conversation. |
 
-`SessionOptions` has the same fields as the Web SDK's [session options](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/sessions.md): `origin`, `serverUrl`, `language`, `timezone`, `context`, `overrides`, `dynamicVariables`, `endUserId`, `metadata`, `toolEvents`, `clientTools`, `clientToolTimeout` and `microphone`, and one of its own, `fallbackClientTool` (see [Client tools](#client-tools)). `clientToolTimeout` is a `kotlin.time.Duration` (`15.seconds` by default) where the Web SDK counts milliseconds. `ConversationOptions` holds what the phone needs around calls, `audioOutput` (an `AudioOutputRoute`, in the package `com.fishaudio.agent.audio`) and `callNotification`.
+`SessionOptions` has the same fields as the Web SDK's [session options](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/sessions.md): `origin`, `serverUrl`, `language`, `timezone`, `context`, `overrides`, `dynamicVariables`, `endUserId`, `metadata`, `toolEvents`, `clientTools`, `clientToolTimeout` and `microphone`, and one of its own, `fallbackClientTool` (see [Client tools](#client-tools)). `clientToolTimeout` is a `kotlin.time.Duration` (`15.seconds` by default) where the Web SDK counts milliseconds. `ConversationOptions` holds what the phone needs around calls: `audioOutput` (an `AudioOutputRoute`, in the package `com.fishaudio.agent.audio`), `callNotification` and `echoCancellation` (see [Echo cancellation](#echo-cancellation)).
 
 Options are built in a block, and a call can adjust the conversation's defaults the same way:
 
@@ -206,11 +206,33 @@ lifecycleScope.launch {
 **Compatibility.** The public API is recorded in the repository and checked on every build. Options are built in blocks and events are made only by the SDK, so a new option or a new field on an event does not break an app built against an older version. What can gain cases in a minor release is shaped so that your code already handles a case it does not know.
 
 - **Events.** `ConversationEvent` is not a sealed class, so a `when` over events has an `else` branch.
-- **End reasons, error codes, error stages, tool sources and audio routes.** `EndReason`, `FishAgentErrorCode`, `FishAgentErrorStage`, `ToolCallSource` and `AudioOutputRoute` are classes with constants, not enums. Compare with the constants (`reason == EndReason.USER_HANGUP`) and keep an `else` branch. Their `value` is the text the API and the other SDKs use (`"user_hangup"`), which is also how this page writes them.
+- **End reasons, error codes, error stages, tool sources, audio routes and echo cancellation modes.** `EndReason`, `FishAgentErrorCode`, `FishAgentErrorStage`, `ToolCallSource`, `AudioOutputRoute` and `EchoCancellationMode` are classes with constants, not enums. Compare with the constants (`reason == EndReason.USER_HANGUP`) and keep an `else` branch. Their `value` is the text the API and the other SDKs use (`"user_hangup"`), which is also how this page writes them.
 
 `ConversationStatus`, `AgentMode` and `MessageRole` are enums. They are closed sets, and a minor release adds no value to them, so a `when` over one of them needs no `else` branch.
 
 **Left out.** As in the React Native SDK, the browser-only members are not there: `startAudio`, `setOutputVolume`, `setInputDevice`, `setOutputDevice`, the frequency data, and the screen wake lock. The microphone's level is not there yet. The agent's level has another name: `outputLevel` is the Web SDK's `getOutputVolume()`, because on Android volume is how loud something plays. There is also no `getRoom()`: no LiveKit type appears in the SDK's API, so your app can move to a newer LiveKit 2.x without the SDK changing.
+
+## Echo cancellation
+
+On a loudspeaker, the microphone picks up the agent's voice. An echo canceller takes it out again, so the agent does not hear itself. Which one a call uses is `ConversationOptions.echoCancellation`, an `EchoCancellationMode`:
+
+| Mode | |
+|---|---|
+| `AUTO` (default) | The phone's own echo canceller on Android 10 and later when the phone has one, and WebRTC's software echo canceller otherwise. |
+| `SOFTWARE` | WebRTC's software echo canceller on every phone. The phone's own is not put on the microphone. |
+
+```kotlin
+val conversation = Conversation(
+    context,
+    options = ConversationOptions { echoCancellation = EchoCancellationMode.SOFTWARE },
+)
+```
+
+Use `SOFTWARE` when users of some phones report that the agent cuts itself off or answers its own words, mostly on the loudspeaker. The phone's echo canceller is then letting the agent's voice through, and the agent takes it for the user speaking. Phones differ in how good theirs is, so keep `AUTO` until you see the problem: the software canceller uses some more CPU during a call. An app can choose by phone model, since the mode is set when the `Conversation` is created.
+
+The mode is read each time a call starts, and it is the same for every call of the conversation. A call in progress keeps the mode it started with. To use another one, create another `Conversation`. Noise suppression is the same in both modes.
+
+`EchoCancellationMode` is a class with constants, not an enum, like `AudioOutputRoute`: compare with the constants and keep an `else` branch.
 
 ## Client tools
 

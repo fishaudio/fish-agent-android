@@ -38,6 +38,7 @@ import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.SessionToken
 import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.audio.EchoCancellationMode
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.roundToInt
@@ -83,6 +84,9 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
                 // A flat, one-colour icon. Without it Android shows the launcher icon as a square.
                 smallIcon = android.R.drawable.stat_sys_phone_call
             }
+            // An app sets this only when users of some phones hear the agent
+            // cut itself off or answer its own words. Here it is a build setting.
+            if (BuildConfig.ECHO_CANCELLATION == "software") echoCancellation = EchoCancellationMode.SOFTWARE
         },
     )
 

@@ -29,6 +29,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import livekit.org.webrtc.AudioTrackSink
+import livekit.org.webrtc.audio.JavaAudioDeviceModule
 
 /**
  * The real room: `io.livekit:livekit-android` behind [RoomAdapter]. It holds
@@ -41,13 +42,20 @@ internal class LiveKitRoomAdapter(
     context: Context,
     /** The main dispatcher's scope. Facts are delivered on it. */
     scope: CoroutineScope,
+    /** What this call changes in the audio device. It is built with the room and lives as long. */
+    audioDevice: AudioDeviceSetup,
 ) : RoomAdapter, AudioRouter, CallAudio {
     private val work: CoroutineScope = scope + SupervisorJob(scope.coroutineContext.job)
 
     private val room: Room = LiveKit.create(
         appContext = context.applicationContext,
-        // A voice call: communication audio mode, voice-call stream, speech attributes.
-        overrides = LiveKitOverrides(audioOptions = AudioOptions(audioOutputType = AudioType.CallAudioType())),
+        overrides = LiveKitOverrides(
+            audioOptions = AudioOptions(
+                // A voice call: communication audio mode, voice-call stream, speech attributes.
+                audioOutputType = AudioType.CallAudioType(),
+                javaAudioDeviceModuleCustomizer = customizer(audioDevice),
+            ),
+        ),
     )
 
     private var released = false
@@ -208,6 +216,16 @@ internal class LiveKitRoomAdapter(
     }
 
     private companion object {
+        /**
+         * Runs after LiveKit has set its own choices on the builder. `null`
+         * when there is nothing to change, so that the device is then built
+         * exactly as LiveKit builds it.
+         */
+        fun customizer(setup: AudioDeviceSetup): ((JavaAudioDeviceModule.Builder) -> Unit)? {
+            val deviceEchoCanceller = setup.deviceEchoCanceller ?: return null
+            return { builder -> builder.setUseHardwareAcousticEchoCanceler(deviceEchoCanceller) }
+        }
+
         val BLUETOOTH = AudioDevice.BluetoothHeadset::class.java
         val WIRED = AudioDevice.WiredHeadset::class.java
         val SPEAKER = AudioDevice.Speakerphone::class.java

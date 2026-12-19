@@ -11,6 +11,7 @@ import com.fishaudio.agent.internal.session.SessionTokenResolver
 import com.fishaudio.agent.internal.transport.AudioRouter
 import com.fishaudio.agent.internal.transport.CallAudio
 import com.fishaudio.agent.internal.transport.CallTransport
+import com.fishaudio.agent.internal.transport.CaptureOptions
 import com.fishaudio.agent.internal.transport.PcmListener
 import com.fishaudio.agent.internal.transport.TranscriptionSegmentUpdate
 import com.fishaudio.agent.internal.transport.Transport
@@ -170,15 +171,19 @@ internal class FakeTransportPlugin(override val name: String = "livekit") : Tran
     /** Every route asked for: the one each call started with, then each change. */
     val routes = ArrayList<AudioOutputRoute>()
 
+    /** The capture options each call started with, in order. This plugin captures nothing and does nothing with them. */
+    val captures = ArrayList<CaptureOptions>()
+
     /** One per call, in order. With [offersAudio] off, calls get none: a transport without access to PCM. */
     val audios = ArrayList<FakeCallAudio>()
     var offersAudio = true
 
-    override fun createTransport(route: AudioOutputRoute): CallTransport {
+    override fun createTransport(route: AudioOutputRoute, capture: CaptureOptions): CallTransport {
         val created = nextTransport
         nextTransport = FakeTransport()
         transports.add(created)
         routes.add(route)
+        captures.add(capture)
         val audio = if (offersAudio) FakeCallAudio().also(audios::add) else null
         return CallTransport(created, AudioRouter { routes.add(it) }, audio)
     }

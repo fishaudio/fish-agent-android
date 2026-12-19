@@ -10,6 +10,10 @@ val tokenUrl = providers.gradleProperty("fishAgent.tokenUrl").orNull ?: "http://
 // builds; pass -PfishAgent.automation=true to keep it in a release build.
 val automationInRelease = providers.gradleProperty("fishAgent.automation").orNull == "true"
 
+// Which echo canceller calls use: "auto" (the default) or "software". For
+// trying the software one on a phone whose own lets the agent hear itself.
+val echoCancellation = providers.gradleProperty("fishAgent.echoCancellation").orNull ?: "auto"
+
 android {
     namespace = "com.fishaudio.agent.example"
     compileSdk = 36
@@ -22,6 +26,7 @@ android {
         versionName = "1.0"
         buildConfigField("String", "TOKEN_URL", "\"$tokenUrl\"")
         buildConfigField("boolean", "AUTOMATION", "true")
+        buildConfigField("String", "ECHO_CANCELLATION", "\"$echoCancellation\"")
     }
 
     buildFeatures {
