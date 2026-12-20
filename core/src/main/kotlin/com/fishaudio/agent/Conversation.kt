@@ -81,6 +81,7 @@ public class Conversation internal constructor(
 
     /** The audio of the call that holds the platform. `null` without one, and when its transport offers none. */
     private val callAudio = MutableStateFlow<CallAudio?>(null)
+    private val _outputVolume = MutableStateFlow(1f)
     private val _events = MutableSharedFlow<ConversationEvent>(
         replay = 0,
         extraBufferCapacity = 256,
@@ -109,6 +110,13 @@ public class Conversation internal constructor(
     public val endReason: StateFlow<EndReason?> = _endReason.asStateFlow()
 
     /**
+     * How loud the agent plays in this conversation's calls, from 0 (silent)
+     * to 1, the default, which plays the agent's audio as it arrives. Change
+     * it with [setOutputVolume].
+     */
+    public val outputVolume: StateFlow<Float> = _outputVolume.asStateFlow()
+
+    /**
      * How loud the agent's voice is right now, from 0 to 1, for a waveform or
      * an orb. It is the RMS of the agent's audio over the last 30 ms: silence
      * reads 0 and a full-scale sine wave 0.71. Speech stays far below full
@@ -118,6 +126,9 @@ public class Conversation internal constructor(
      * changes about 30 times a second. It is 0 when nobody collects it (so
      * reading `value` alone always gives 0), while the agent is silent and
      * when there is no call. Stop collecting when the meter is not on screen.
+     *
+     * It is the level of the agent's voice as it arrives, before
+     * [outputVolume] is applied: a lower volume does not lower it.
      */
     public val outputLevel: StateFlow<Float> = MeasuredLevel(scope, callAudio) { it.agentLevels() }.flow
 
@@ -277,6 +288,8 @@ public class Conversation internal constructor(
                             .createTransport(_audioOutput.value, CaptureOptions(options.echoCancellation))
                         if (platformOwner === pending) {
                             router = call.router
+                            // Before the agent's first sound, so the call never plays at another volume.
+                            call.audio?.setAgentVolume(_outputVolume.value)
                             callAudio.value = call.audio
                         }
                         call.transport
@@ -444,6 +457,26 @@ public class Conversation internal constructor(
             _audioOutput.value = route
             router?.route(route)
         }
+    }
+
+    /**
+     * Sets how loud the agent plays, from 0 (silent) to 1 (as its audio
+     * arrives), for the current call and every later one. A value outside
+     * that range is brought into it. [outputVolume] has the new value when
+     * this returns.
+     *
+     * It is a gain on the agent's audio in this conversation's calls and
+     * nothing else: the phone's volume setting and other apps' audio stay as
+     * they are, and the phone's volume buttons work on top of it.
+     * [outputLevel] is measured before this gain.
+     *
+     * @throws IllegalArgumentException when [volume] is not a number.
+     */
+    public fun setOutputVolume(volume: Float) {
+        require(!volume.isNaN()) { "The volume is not a number" }
+        _outputVolume.value = volume.coerceIn(0f, 1f)
+        // The newest value, whichever call to this method gets here last.
+        scope.launch { callAudio.value?.setAgentVolume(_outputVolume.value) }
     }
 
     /** Applies a change of tools to the call that is live or still starting. Later calls read the conversation's own state. */

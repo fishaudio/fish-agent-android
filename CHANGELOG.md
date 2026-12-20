@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The agent's volume.** `Conversation.setOutputVolume(volume)` sets how loud the agent plays in the conversation's calls, from 0 to 1, and `outputVolume` is the current value. The phone's volume setting is not touched. `outputLevel` is measured before it.
 - **The microphone's level.** `Conversation.inputLevel` follows how loud the microphone is, on the same scale and under the same rule as `outputLevel`. It is 0 while the microphone is muted.
 - **Echo cancellation mode.** `ConversationOptions { echoCancellation = EchoCancellationMode.SOFTWARE }` makes calls use WebRTC's software echo canceller instead of the phone's own, for phones on which the agent hears itself. The default, `AUTO`, sets the microphone up as before.
 - **The agent's voice level.** `Conversation.outputLevel` is a `StateFlow<Float>` from 0 to 1 that follows how loud the agent's voice is, for a waveform or an orb. It is measured on the phone from the call's audio, and only while the flow is collected.

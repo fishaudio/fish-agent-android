@@ -68,6 +68,9 @@ internal class LiveKitRoomAdapter(
     /** The phone's microphone: the local microphone track, once it is published. */
     private val microphone = TrackTap()
 
+    /** The gain on what the agent sends, as WebRTC counts it: 1 plays a track as it arrives. */
+    private var agentVolume = 1.0
+
     override var listener: RoomListener? = null
 
     override val state: RoomState
@@ -111,10 +114,11 @@ internal class LiveKitRoomAdapter(
     private fun deliver(event: RoomEvent) {
         // The agent's voice is followed whether or not anybody listens to the room.
         when (event) {
-            is RoomEvent.TrackSubscribed ->
-                if (event.publication.source == Track.Source.MICROPHONE) {
-                    (event.track as? RemoteAudioTrack)?.let(agentVoice::follow)
-                }
+            is RoomEvent.TrackSubscribed -> (event.track as? RemoteAudioTrack)?.let { track ->
+                // A track starts at full volume, also the one a reconnect brings.
+                if (agentVolume != 1.0) track.setVolume(agentVolume)
+                if (event.publication.source == Track.Source.MICROPHONE) agentVoice.follow(track)
+            }
             is RoomEvent.TrackUnsubscribed -> if (agentVoice.isOn(event.track)) agentVoice.follow(null)
             // A reconnect publishes the microphone again.
             is RoomEvent.Reconnected -> microphone.follow(publishedMicrophone())
@@ -172,6 +176,16 @@ internal class LiveKitRoomAdapter(
     }
 
     override fun removeMicrophoneAudioListener(listener: PcmListener) = microphone.remove(listener)
+
+    // The gain is WebRTC's on each remote track. It is applied to the decoded
+    // audio after the track's sinks have had it, so listeners are not scaled.
+    override fun setAgentVolume(volume: Float) {
+        if (released) return
+        agentVolume = volume.toDouble()
+        room.remoteParticipants.values
+            .flatMap { participant -> participant.audioTrackPublications }
+            .forEach { (_, track) -> (track as? RemoteAudioTrack)?.setVolume(agentVolume) }
+    }
 
     private fun publishedMicrophone(): LocalAudioTrack? =
         room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack

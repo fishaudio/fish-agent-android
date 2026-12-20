@@ -47,4 +47,13 @@ internal interface CallAudio {
 
     /** No call reaches [listener] once this returns. */
     fun removeMicrophoneAudioListener(listener: PcmListener)
+
+    /**
+     * Sets how loud the agent plays in this call: a gain from 0 (silent) to 1
+     * (as it arrives) on everything the agent sends, its voice and any other
+     * audio. It holds for audio that starts later and through reconnects.
+     *
+     * Listeners on the agent's audio get it as it arrived, before this gain.
+     */
+    fun setAgentVolume(volume: Float)
 }

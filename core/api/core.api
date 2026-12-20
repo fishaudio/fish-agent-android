@@ -68,6 +68,7 @@ public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
 	public final fun getMicMuted ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getMode ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getOutputLevel ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getOutputVolume ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getSessionId ()Ljava/lang/String;
 	public final fun getStatus ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getTranscript ()Ljava/util/List;
@@ -80,6 +81,7 @@ public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
 	public static synthetic fun sendUserMessage$default (Lcom/fishaudio/agent/Conversation;Ljava/lang/String;ZILjava/lang/Object;)V
 	public final fun setAudioOutput (Lcom/fishaudio/agent/audio/AudioOutputRoute;)V
 	public final fun setMicMuted (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun setOutputVolume (F)V
 	public final fun startSession (Lcom/fishaudio/agent/SessionAuth;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun startSession$default (Lcom/fishaudio/agent/Conversation;Lcom/fishaudio/agent/SessionAuth;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun unregisterClientTool (Ljava/lang/String;)V

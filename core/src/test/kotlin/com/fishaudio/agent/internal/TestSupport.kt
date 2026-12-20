@@ -165,7 +165,18 @@ internal class FakeCallAudio : CallAudio {
         microphoneListeners.remove(listener)
     }
 
-    /** The agent's voice for [millis] ms, in 10 ms buffers as WebRTC delivers them. Amplitude 0 is silence. */
+    /** Every volume this call was given for the agent, in order. */
+    val agentVolumes = ArrayList<Float>()
+
+    override fun setAgentVolume(volume: Float) {
+        agentVolumes.add(volume)
+    }
+
+    /**
+     * The agent's voice for [millis] ms, in 10 ms buffers as WebRTC delivers
+     * them. Amplitude 0 is silence. As with WebRTC, listeners get the audio
+     * as it arrived, whatever the volume.
+     */
     fun agentSpeaks(amplitude: Double, millis: Int = 30) = deliver(agentListeners, amplitude, millis)
 
     /**

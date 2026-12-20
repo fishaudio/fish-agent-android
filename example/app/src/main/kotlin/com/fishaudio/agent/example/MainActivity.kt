@@ -15,6 +15,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
@@ -117,6 +118,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var routeButton: Button
     private lateinit var agentLevel: ProgressBar
     private lateinit var microphoneLevel: ProgressBar
+    private lateinit var volumeBar: SeekBar
     private lateinit var input: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -264,6 +266,12 @@ class MainActivity : ComponentActivity() {
                 log("state", "status" to status.name, "mode" to mode.name, "muted" to muted, "route" to route.value, "endReason" to endReason?.value)
             }.collect {}
         }
+        lifecycleScope.launch {
+            conversation.outputVolume.collect { volume ->
+                volumeBar.progress = (volume * volumeBar.max).roundToInt()
+                log("volume", "value" to volume)
+            }
+        }
         meter(conversation.outputLevel, agentLevel, logAs = "agent-level")
         meter(conversation.inputLevel, microphoneLevel, logAs = "microphone-level")
         lifecycleScope.launch {
@@ -365,6 +373,23 @@ class MainActivity : ComponentActivity() {
             addView(TextView(this@MainActivity).apply { text = "  You " })
             addView(microphoneLevel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
+        // The agent's volume in this app's calls. The phone's volume stays as it is.
+        volumeBar = SeekBar(this).apply {
+            max = 100
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                    if (fromUser) conversation.setOutputVolume(progress / 100f)
+                }
+
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar) = Unit
+            })
+        }
+        val volume = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@MainActivity).apply { text = "Agent volume " })
+            addView(volumeBar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
         input = EditText(this).apply { hint = "Type a message" }
         val send = Button(this).apply {
             text = "Send"
@@ -390,6 +415,7 @@ class MainActivity : ComponentActivity() {
             addView(errorView)
             addView(buttons)
             addView(levels)
+            addView(volume)
             addView(scrollView, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(composer)
         }
@@ -428,6 +454,8 @@ class MainActivity : ComponentActivity() {
             "msg" -> conversation.sendUserMessage(intent.getStringExtra("text").orEmpty())
             "interrupt" -> conversation.interrupt()
             "route" -> audioRoutes.firstOrNull { it.value == intent.getStringExtra("text") }?.let(conversation::setAudioOutput)
+            // text is a number from 0 to 1.
+            "volume" -> intent.getStringExtra("text")?.toFloatOrNull()?.takeUnless { it.isNaN() }?.let(conversation::setOutputVolume)
         }
     }
 }

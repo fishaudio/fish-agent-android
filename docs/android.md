@@ -148,6 +148,7 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `audioOutput: StateFlow<AudioOutputRoute>` | The route that was asked for, not the device audio is playing on. |
 | `outputLevel: StateFlow<Float>` | How loud the agent's voice is, from 0 to 1. Measured only while collected; see below. |
 | `inputLevel: StateFlow<Float>` | How loud the microphone is, on the same scale and under the same rule. 0 while muted. |
+| `outputVolume: StateFlow<Float>` | How loud the agent plays in this conversation's calls, from 0 to 1. Starts at 1. |
 | `messages: StateFlow<List<ChatMessage>>` | The chat log of the current call, streaming entries included (`isFinal` is false while one is streaming). It stays after the call and is emptied when the next call starts. |
 | `endReason: StateFlow<EndReason?>` | Why the last call ended. |
 | `events: SharedFlow<ConversationEvent>` | What happened. Nothing is replayed; see below. |
@@ -159,6 +160,7 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `sendUserMessage(text, audio = false)` | A typed message. The agent answers in text only unless `audio` is true. |
 | `sendUserActivity()`, `interrupt()` | |
 | `setAudioOutput(route)` | `AUTO`, `SPEAKER` or `EARPIECE`, during a call or before one. |
+| `setOutputVolume(volume)` | How loud the agent plays, from 0 to 1, during a call or before one. See below. |
 | `registerClientTool(name, handler)` | For the current call and every later one. |
 | `unregisterClientTool(name)` | Removes a tool, for the current call and every later one. |
 | `registerFallbackClientTool(handler)` | The tool for calls to tools that have no handler of their own. `null` removes it. |
@@ -202,6 +204,8 @@ lifecycleScope.launch {
 
 `inputLevel` is measured on the audio as the phone captures it: after the phone's own processing, and before WebRTC's echo canceller, noise suppression and gain control. So it is not exactly what the agent hears. Where the phone's own echo canceller is not in use (with `EchoCancellationMode.SOFTWARE`, before Android 10, and on phones without one), the agent's voice coming out of the loudspeaker shows in it. It is 0 while the microphone is muted, and during a call started without the microphone until the first unmute.
 
+**The agent's volume.** `setOutputVolume(volume)` sets how loud the agent plays, from 0 (silent) to 1 (as its audio arrives, the default), for a volume slider of your own. A value outside that range is brought into it, and `outputVolume` has the new value when the call returns. It applies to the call in progress and to every later call of the conversation; set before a call, it is that call's volume from its first sound. It is a gain on the agent's audio in this conversation's calls and nothing else: the phone's volume setting and other apps' audio stay as they are, and the phone's volume buttons work on top of it. `outputLevel` is measured before the gain, so a meter keeps moving when the agent is turned down.
+
 **One call per app.** Only one call can run in a process at a time, whichever `Conversation` makes it. A second conversation's `startSession` throws `IllegalStateException` until the first call has ended. The call service and the audio session are shared by the whole process.
 
 **Threads.** Methods can be called from any thread. The flows are updated on the main thread, and client tools run there. Move slow work in a tool to another dispatcher.
@@ -213,7 +217,7 @@ lifecycleScope.launch {
 
 `ConversationStatus`, `AgentMode` and `MessageRole` are enums. They are closed sets, and a minor release adds no value to them, so a `when` over one of them needs no `else` branch.
 
-**Left out.** As in the React Native SDK, the browser-only members are not there: `startAudio`, `setOutputVolume`, `setInputDevice`, `setOutputDevice`, the frequency data, and the screen wake lock. The levels have other names: `inputLevel` and `outputLevel` are the Web SDK's `getInputVolume()` and `getOutputVolume()`, because on Android volume is how loud something plays. There is also no `getRoom()`: no LiveKit type appears in the SDK's API, so your app can move to a newer LiveKit 2.x without the SDK changing.
+**Left out.** As in the React Native SDK, the browser-only members are not there: `startAudio`, `setInputDevice`, `setOutputDevice`, the frequency data, and the screen wake lock. The levels have other names: `inputLevel` and `outputLevel` are the Web SDK's `getInputVolume()` and `getOutputVolume()`, because on Android volume is how loud something plays. There is also no `getRoom()`: no LiveKit type appears in the SDK's API, so your app can move to a newer LiveKit 2.x without the SDK changing.
 
 ## Echo cancellation
 
