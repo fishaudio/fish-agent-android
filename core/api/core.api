@@ -79,8 +79,10 @@ public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
 	public final fun sendUserActivity ()V
 	public final fun sendUserMessage (Ljava/lang/String;Z)V
 	public static synthetic fun sendUserMessage$default (Lcom/fishaudio/agent/Conversation;Ljava/lang/String;ZILjava/lang/Object;)V
+	public final fun setAgentAudioFrameListener (Lcom/fishaudio/agent/audio/AudioFrameListener;)V
 	public final fun setAudioOutput (Lcom/fishaudio/agent/audio/AudioOutputRoute;)V
 	public final fun setMicMuted (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun setMicrophoneAudioFrameListener (Lcom/fishaudio/agent/audio/AudioFrameListener;)V
 	public final fun setOutputVolume (F)V
 	public final fun startSession (Lcom/fishaudio/agent/SessionAuth;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun startSession$default (Lcom/fishaudio/agent/Conversation;Lcom/fishaudio/agent/SessionAuth;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
@@ -496,6 +498,18 @@ public final class com/fishaudio/agent/TranscriptSegment {
 	public fun hashCode ()I
 	public final fun isFinal ()Z
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/fishaudio/agent/audio/AudioFrame {
+	public final fun getBuffer ()Ljava/nio/ByteBuffer;
+	public final fun getChannelCount ()I
+	public final fun getSampleCount ()I
+	public final fun getSampleRate ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class com/fishaudio/agent/audio/AudioFrameListener {
+	public abstract fun onAudioFrame (Lcom/fishaudio/agent/audio/AudioFrame;)V
 }
 
 public final class com/fishaudio/agent/audio/AudioOutputRoute : java/io/Serializable {

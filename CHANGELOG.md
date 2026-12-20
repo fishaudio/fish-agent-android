@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The call's audio as PCM.** `Conversation.setAgentAudioFrameListener` and `setMicrophoneAudioFrameListener` hand each side of a call's audio to an `AudioFrameListener` as `AudioFrame`s of 16-bit PCM, to record, draw or analyse it. The listener runs on an audio thread and a frame is valid only during the callback.
 - **Speech into a muted microphone.** With `ConversationOptions { mutedSpeechDetection = true }`, `events` carries `ConversationEvent.MutedSpeech` when the user talks while muted, at most once every 3 seconds, so that an app can say "you are muted". Off by default. With it on, a muted call sends silence from a microphone that stays on, where it otherwise mutes the microphone's track.
 - **The agent's volume.** `Conversation.setOutputVolume(volume)` sets how loud the agent plays in the conversation's calls, from 0 to 1, and `outputVolume` is the current value. The phone's volume setting is not touched. `outputLevel` is measured before it.
 - **The microphone's level.** `Conversation.inputLevel` follows how loud the microphone is, on the same scale and under the same rule as `outputLevel`. It is 0 while the microphone is muted.

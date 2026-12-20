@@ -56,7 +56,7 @@ adb shell "am start -n com.fishaudio.agent.example/.MainActivity --es cmd msg --
 adb shell am start -n com.fishaudio.agent.example/.MainActivity --es cmd hangup
 ```
 
-Commands: `start`, `start-text` (no microphone), `start-public` (text is `agentId|serverUrl|origin`), `hangup`, `restart` (hang up and call again at once), `mute`, `unmute`, `msg`, `interrupt`, `route` (text is `auto`, `speaker` or `earpiece`), `volume` (text is a number from 0 to 1). Grant the microphone first with `adb shell pm grant com.fishaudio.agent.example android.permission.RECORD_AUDIO`. To keep the commands in a release build, add `-PfishAgent.automation=true`.
+Commands: `start`, `start-text` (no microphone), `start-public` (text is `agentId|serverUrl|origin`), `hangup`, `restart` (hang up and call again at once), `mute`, `unmute`, `msg`, `interrupt`, `route` (text is `auto`, `speaker` or `earpiece`), `volume` (text is a number from 0 to 1), `frames` (text is `on` or `off`: logs once a second how many audio frames each side of the call delivered). Grant the microphone first with `adb shell pm grant com.fishaudio.agent.example android.permission.RECORD_AUDIO`. To keep the commands in a release build, add `-PfishAgent.automation=true`.
 
 Build with `-PfishAgent.echoCancellation=software` to make calls with WebRTC's software echo canceller instead of the phone's own. Build with `-PfishAgent.mutedSpeechDetection=true` to be told when you talk into a muted microphone: the app then shows "You are muted" and logs `muted-speech`, and a muted call sends silence where it otherwise mutes the microphone.
 
@@ -100,6 +100,7 @@ One start of the release build on the emulator failed with a 20 second timeout i
 
 - Audio was not listened to. The device Android reports for call audio was read instead.
 - The agent's volume. That the call is given the value is covered by unit tests; nobody has listened to a call at another volume.
+- The audio frame listeners (the `frames` command): that frames arrive in a real call, at what rate and in what format.
 - Speech into a muted microphone, with `-PfishAgent.mutedSpeechDetection=true`: that the notice appears, that nothing said while muted reaches the agent, and that unmuting brings the audio back.
 - The level meters for the agent's voice and the microphone. Their arithmetic and their wiring to a call are covered by unit tests; they have not been watched during a call.
 - A call with the software echo canceller. An emulator test creates and releases a room set up for it; nobody has listened to such a call.

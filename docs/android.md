@@ -161,6 +161,8 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `sendUserActivity()`, `interrupt()` | |
 | `setAudioOutput(route)` | `AUTO`, `SPEAKER` or `EARPIECE`, during a call or before one. |
 | `setOutputVolume(volume)` | How loud the agent plays, from 0 to 1, during a call or before one. See below. |
+| `setAgentAudioFrameListener(listener)` | Who receives the agent's audio as PCM, or `null`. See [The call's audio as PCM](#the-calls-audio-as-pcm). |
+| `setMicrophoneAudioFrameListener(listener)` | The same for the microphone's audio. |
 | `registerClientTool(name, handler)` | For the current call and every later one. |
 | `unregisterClientTool(name)` | Removes a tool, for the current call and every later one. |
 | `registerFallbackClientTool(handler)` | The tool for calls to tools that have no handler of their own. `null` removes it. |
@@ -268,6 +270,33 @@ The option is off by default because it changes how mute works:
 In both, nothing the user says while muted leaves the phone, `micMuted` is what your app chose, and `inputLevel` reads 0 while muted. With the option on, the SDK has to hear the microphone to do its work, so the phone goes on capturing it while muted. Unmuting brings the audio back with the next 10 ms of capture. A call started without the microphone (`microphone = false`) captures nothing until the first unmute, so nothing is detected before that.
 
 The option is the same for every call of the conversation. To change it, create another `Conversation`.
+
+## The call's audio as PCM
+
+To record a call, draw a waveform from the samples or analyse the audio, set a listener for the agent's audio, the microphone's, or both:
+
+```kotlin
+conversation.setAgentAudioFrameListener { frame ->
+    // On an audio thread: copy the samples and return.
+    val samples = ByteArray(frame.buffer.remaining())
+    frame.buffer.get(samples)
+    recorder.offer(samples, frame.sampleRate, frame.channelCount)
+}
+conversation.setMicrophoneAudioFrameListener(microphoneRecorder)
+```
+
+An `AudioFrame` is a short piece of audio, 10 ms as a rule. `buffer` holds 16-bit signed PCM, little-endian, from its position to its limit, with the channels interleaved; it is read-only. `sampleRate` and `channelCount` say how to read it, and `sampleCount` is the number of samples per channel. Read the format from each frame: it is not the same for the two sides, and it can change between calls. `AudioFrame` and `AudioFrameListener` are in the package `com.fishaudio.agent.audio`.
+
+**The listener runs on an audio thread**, about 100 times a second, and the call's audio waits for it to return. So it must be quick: no file or network access, no waiting for a lock, no work on the samples. Copy them, as above, and do the rest on a thread of your own. A slow listener is heard: as glitches in the agent's voice, or by the agent as glitches in the user's. The frame and its buffer are valid only until the listener returns, since the memory is used again for the audio that follows.
+
+Each side has one listener, and `null` removes it. A listener can be set at any time, also before the first call, and it stays for every later call. Once the setter has returned, the listener it replaced is not called again, and no listener is called after `endSession` has returned, until the next call. Called from another thread while a listener is at work, the setter waits for it to return. A listener that throws does not end the call: the failure is logged once, under the tag `FishAgent`, and the listener goes on being called. While no listener is set, the SDK does not touch the audio at all.
+
+What each side delivers:
+
+- **The agent's** frames are its voice as it arrives, before `outputVolume` is applied.
+- **The microphone's** frames are the audio as the phone captures it, as for `inputLevel`: after the phone's own processing, and before WebRTC's echo canceller, noise suppression and gain control. The listener is not called while the microphone is muted, nor during a call started without the microphone until the first unmute.
+
+Frames carry no timestamps. To record both sides into one file, line them up by when they arrive.
 
 ## Client tools
 

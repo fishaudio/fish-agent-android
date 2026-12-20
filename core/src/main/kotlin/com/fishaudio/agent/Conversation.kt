@@ -1,7 +1,9 @@
 package com.fishaudio.agent
 
 import android.content.Context
+import com.fishaudio.agent.audio.AudioFrameListener
 import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.internal.audio.FrameTap
 import com.fishaudio.agent.internal.audio.MeasuredLevel
 import com.fishaudio.agent.internal.audio.agentLevels
 import com.fishaudio.agent.internal.audio.microphoneLevels
@@ -115,6 +117,10 @@ public class Conversation internal constructor(
      * it with [setOutputVolume].
      */
     public val outputVolume: StateFlow<Float> = _outputVolume.asStateFlow()
+
+    private val agentFrames = FrameTap(CallAudio::addAgentAudioListener, CallAudio::removeAgentAudioListener)
+    private val microphoneFrames =
+        FrameTap(CallAudio::addMicrophoneAudioListener, CallAudio::removeMicrophoneAudioListener)
 
     /**
      * How loud the agent's voice is right now, from 0 to 1, for a waveform or
@@ -296,6 +302,7 @@ public class Conversation internal constructor(
                                 call.audio?.setMutedSpeechListener { level -> onMutedSpeech(pending, level) }
                             }
                             callAudio.value = call.audio
+                            feedFrameListeners()
                         }
                         call.transport
                     },
@@ -324,6 +331,7 @@ public class Conversation internal constructor(
             pending.published = true
             // Mirror, do not assume: a start without the microphone joins muted.
             _micMuted.value = started.micMuted
+            feedFrameListeners()
             _mode.value = started.mode
             _status.value = started.status
             if (started.status == ConversationStatus.ENDED) {
@@ -393,6 +401,7 @@ public class Conversation internal constructor(
             router = null
             callAudio.value?.setMutedSpeechListener(null)
             callAudio.value = null
+            feedFrameListeners()
             if (serviceRunning) {
                 serviceRunning = false
                 environment.stopCallService()
@@ -447,6 +456,7 @@ public class Conversation internal constructor(
         }
         current.setMicMuted(muted)
         _micMuted.value = muted
+        feedFrameListeners()
     }
 
     /** Sends a typed message. The agent answers in text only unless [audio] is true. Does nothing when there is no call. */
@@ -490,6 +500,53 @@ public class Conversation internal constructor(
         _outputVolume.value = volume.coerceIn(0f, 1f)
         // The newest value, whichever call to this method gets here last.
         scope.launch { callAudio.value?.setAgentVolume(_outputVolume.value) }
+    }
+
+    /**
+     * Sets who receives the agent's audio as PCM frames, to record, draw or
+     * analyse it, or nobody with `null`. One listener at a time: a new one
+     * replaces the one before. It is used for the call in progress and for
+     * every later call, and can be set before the first.
+     *
+     * The frames are the agent's voice as it arrives, before [outputVolume]
+     * is applied. The listener is called on an audio thread; see
+     * [AudioFrameListener.onAudioFrame] for what it must not do. A listener
+     * that throws does not end the call.
+     *
+     * Once this returns, the listener that was set before is not called
+     * again. Nor is any listener called after [endSession] has returned, until
+     * the next call. Called from another thread while the previous listener is
+     * at work, this waits for it to return.
+     */
+    public fun setAgentAudioFrameListener(listener: AudioFrameListener?) {
+        agentFrames.setListener(listener)
+        scope.launch { feedFrameListeners() }
+    }
+
+    /**
+     * Sets who receives the microphone's audio as PCM frames, or nobody with
+     * `null`. The rules are those of [setAgentAudioFrameListener].
+     *
+     * The frames are the audio as the phone captures it, like [inputLevel]:
+     * after the phone's own processing, before the call's. The listener is not
+     * called while the microphone is muted, nor in a call started without the
+     * microphone until the first unmute.
+     */
+    public fun setMicrophoneAudioFrameListener(listener: AudioFrameListener?) {
+        microphoneFrames.setListener(listener)
+        scope.launch { feedFrameListeners() }
+    }
+
+    /**
+     * Points the frame listeners at the call's audio as it is now: none
+     * without a call, and none for a muted microphone, which is not handed
+     * out. To be called on every change of the call's audio, of mute and of a
+     * listener.
+     */
+    private fun feedFrameListeners() {
+        val audio = callAudio.value
+        agentFrames.follow(audio)
+        microphoneFrames.follow(audio.takeUnless { _micMuted.value })
     }
 
     /** Applies a change of tools to the call that is live or still starting. Later calls read the conversation's own state. */

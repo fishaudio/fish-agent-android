@@ -39,13 +39,17 @@ import com.fishaudio.agent.MessageRole
 import com.fishaudio.agent.SessionAuth
 import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.SessionToken
+import com.fishaudio.agent.audio.AudioFrame
+import com.fishaudio.agent.audio.AudioFrameListener
 import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.audio.EchoCancellationMode
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -433,6 +437,43 @@ class MainActivity : ComponentActivity() {
     // ---- scripted checks ----
 
     /** One JSON-like line per state change and event, for reading with `adb logcat -s FishExample`. */
+    /**
+     * For scripted checks: listens to both sides of the call's audio and logs,
+     * once a second, how many frames each side delivered and in what format.
+     * A real app would copy the samples out here, to record or to draw them.
+     */
+    private fun countFrames(on: Boolean) {
+        frameCount?.cancel()
+        frameCount = null
+        conversation.setAgentAudioFrameListener(null)
+        conversation.setMicrophoneAudioFrameListener(null)
+        if (!on) return
+        val agent = FrameCounter()
+        val microphone = FrameCounter()
+        conversation.setAgentAudioFrameListener(agent)
+        conversation.setMicrophoneAudioFrameListener(microphone)
+        frameCount = lifecycleScope.launch {
+            try {
+                while (true) {
+                    delay(1_000)
+                    log(
+                        "frames",
+                        "agent" to agent.frames.getAndSet(0),
+                        "agent-format" to agent.format,
+                        "microphone" to microphone.frames.getAndSet(0),
+                        "microphone-format" to microphone.format,
+                    )
+                }
+            } finally {
+                // The screen is gone: nobody reads the counters any more.
+                conversation.setAgentAudioFrameListener(null)
+                conversation.setMicrophoneAudioFrameListener(null)
+            }
+        }
+    }
+
+    private var frameCount: Job? = null
+
     private fun log(what: String, vararg fields: Pair<String, Any?>) {
         Log.i("FishExample", "$what " + fields.joinToString(" ") { (key, value) -> "$key=$value" })
     }
@@ -463,8 +504,31 @@ class MainActivity : ComponentActivity() {
             "msg" -> conversation.sendUserMessage(intent.getStringExtra("text").orEmpty())
             "interrupt" -> conversation.interrupt()
             "route" -> audioRoutes.firstOrNull { it.value == intent.getStringExtra("text") }?.let(conversation::setAudioOutput)
+            // text is on or off.
+            "frames" -> countFrames(intent.getStringExtra("text") != "off")
             // text is a number from 0 to 1.
             "volume" -> intent.getStringExtra("text")?.toFloatOrNull()?.takeUnless { it.isNaN() }?.let(conversation::setOutputVolume)
+        }
+    }
+}
+
+/**
+ * Counts one side's audio frames. It runs on an audio thread, where the call's
+ * audio waits for it: it only counts, and notes the format once.
+ */
+private class FrameCounter : AudioFrameListener {
+    val frames = AtomicInteger()
+
+    @Volatile
+    var format: String = "none"
+
+    private var seen = false
+
+    override fun onAudioFrame(frame: AudioFrame) {
+        frames.incrementAndGet()
+        if (!seen) {
+            seen = true
+            format = "${frame.sampleRate}Hz/${frame.channelCount}ch/${frame.sampleCount}"
         }
     }
 }
