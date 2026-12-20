@@ -47,7 +47,10 @@ internal class FakeRoomAdapter : RoomAdapter {
     override var remoteParticipantCount: Int = 0
     var remoteAttributes: MutableList<MutableMap<String, String>> = ArrayList()
 
-    /** Every command, in order: `connect`, `disconnect`, `attributes {…}`, `data <topic> <json>`, `mic true|false`. */
+    /**
+     * Every command, in order: `connect`, `disconnect`, `attributes {…}`,
+     * `data <topic> <json>`, `mic true|false`, `silence true|false`.
+     */
     val commands = ArrayList<String>()
     var connectError: Throwable? = null
     var publishError: Throwable? = null
@@ -83,6 +86,18 @@ internal class FakeRoomAdapter : RoomAdapter {
         commands.add("mic $enabled")
     }
 
+    /** Whether the microphone's audio passes through a capture processor. */
+    var canSilence = true
+
+    override fun setMicrophoneSilenced(silenced: Boolean): Boolean {
+        if (!canSilence) return false
+        commands.add("silence $silenced")
+        return true
+    }
+
+    /** What was done to the microphone, in order. */
+    fun microphoneCommands(): List<String> = commands.filter { it.startsWith("mic ") || it.startsWith("silence ") }
+
     fun audioReadyAttributes(): List<String> =
         commands.filter { it.startsWith("attributes ") }.map { it.substringAfter("audio_ready=").substringBefore("}") }
 
@@ -92,10 +107,15 @@ internal class FakeRoomAdapter : RoomAdapter {
 
 /** The whole stack above the room: a session on a real transport on a fake room. */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class StackHarness(private val scope: TestScope) {
+internal class StackHarness(private val scope: TestScope, muteBySilence: Boolean = false) {
     val room = FakeRoomAdapter()
     val events = ArrayList<ConversationEvent>()
-    val transport = LiveKitTransport(room, scope.backgroundScope) { NOW_MS + scope.currentTime }
+    val transport = LiveKitTransport(
+        room,
+        scope.backgroundScope,
+        now = { NOW_MS + scope.currentTime },
+        muteBySilence = muteBySilence,
+    )
     lateinit var session: AgentSession
     private var starting: Deferred<AgentSession>? = null
 
@@ -488,6 +508,73 @@ class LiveKitTransportTest {
         withoutMic.session.setMicMuted(false)
         assertEquals("mic true", withoutMic.room.commands.last())
         assertFalse(withoutMic.session.micMuted)
+    }
+
+    @Test
+    fun `mute is the room's own unless the call was set up to mute by silence`() = runTest {
+        val stack = StackHarness(this)
+        stack.start()
+        stack.session.setMicMuted(true)
+        stack.session.setMicMuted(false)
+        assertEquals(listOf("mic true", "mic false", "mic true"), stack.room.microphoneCommands())
+    }
+
+    @Test
+    fun `muting by silence keeps the microphone published and silences its audio`() = runTest {
+        val stack = StackHarness(this, muteBySilence = true)
+        stack.start()
+        assertEquals("published as in any call", listOf("mic true"), stack.room.microphoneCommands())
+
+        stack.session.setMicMuted(true)
+        assertTrue(stack.session.micMuted)
+        assertEquals("the track is not muted", listOf("mic true", "silence true"), stack.room.microphoneCommands())
+
+        stack.session.setMicMuted(false)
+        assertFalse(stack.session.micMuted)
+        assertEquals(listOf("mic true", "silence true", "silence false"), stack.room.microphoneCommands())
+    }
+
+    @Test
+    fun `muting by silence has nothing to silence until the microphone is published`() = runTest {
+        val stack = StackHarness(this, muteBySilence = true)
+        stack.start(SessionOptions { microphone = false })
+        assertEquals("a call without the microphone captures nothing", emptyList<String>(), stack.room.microphoneCommands())
+
+        stack.session.setMicMuted(false)
+        assertEquals("the first unmute publishes it", listOf("mic true"), stack.room.microphoneCommands())
+
+        stack.session.setMicMuted(true)
+        stack.session.setMicMuted(false)
+        assertEquals(listOf("mic true", "silence true", "silence false"), stack.room.microphoneCommands())
+    }
+
+    @Test
+    fun `a microphone the room cannot silence is muted the room's own way, and unmuted the same way`() = runTest {
+        val stack = StackHarness(this, muteBySilence = true)
+        stack.start()
+        stack.room.canSilence = false
+        stack.session.setMicMuted(true)
+        assertEquals("muted never means that audio is still sent", listOf("mic true", "mic false"), stack.room.microphoneCommands())
+
+        // The room could silence it by now, but it is the room's mute that has to be undone.
+        stack.room.canSilence = true
+        stack.session.setMicMuted(false)
+        assertEquals(listOf("mic true", "mic false", "mic true"), stack.room.microphoneCommands())
+
+        stack.session.setMicMuted(true)
+        assertEquals("from here on by silence", "silence true", stack.room.microphoneCommands().last())
+    }
+
+    @Test
+    fun `a microphone that could not be published is not silenced instead`() = runTest {
+        val stack = StackHarness(this, muteBySilence = true)
+        stack.start(SessionOptions { microphone = false })
+        stack.room.micError = FishAgentException(FishAgentErrorCode.MIC_PERMISSION_DENIED, "denied")
+        assertTrue(runCatching { stack.session.setMicMuted(false) }.isFailure)
+
+        stack.room.micError = null
+        stack.session.setMicMuted(false)
+        assertEquals("the next unmute publishes it", listOf("mic true"), stack.room.microphoneCommands())
     }
 
     @Test

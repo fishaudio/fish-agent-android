@@ -17,6 +17,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
 import androidx.lifecycle.AndroidViewModel
@@ -89,6 +90,9 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             // An app sets this only when users of some phones hear the agent
             // cut itself off or answer its own words. Here it is a build setting.
             if (BuildConfig.ECHO_CANCELLATION == "software") echoCancellation = EchoCancellationMode.SOFTWARE
+            // It changes how mute works, so an app turns it on only to tell its
+            // user "you are muted". Here it is a build setting too.
+            mutedSpeechDetection = BuildConfig.MUTED_SPEECH_DETECTION
         },
     )
 
@@ -292,6 +296,11 @@ class MainActivity : ComponentActivity() {
                     is ConversationEvent.ToolCallFailed -> log("tool.failed", "tool" to event.toolName, "error" to event.error)
                     is ConversationEvent.Connect -> log("connect", "sessionId" to event.sessionId)
                     is ConversationEvent.Disconnect -> log("disconnect", "reason" to event.reason.value)
+                    // At most one every 3 seconds while the user goes on talking.
+                    is ConversationEvent.MutedSpeech -> {
+                        log("muted-speech", "level" to event.level)
+                        Toast.makeText(this@MainActivity, "You are muted", Toast.LENGTH_SHORT).show()
+                    }
                     else -> Unit
                 }
                 if (event is ConversationEvent.Error) log("error", "code" to event.error.code.value, "recovered" to event.error.recovered)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Speech into a muted microphone.** With `ConversationOptions { mutedSpeechDetection = true }`, `events` carries `ConversationEvent.MutedSpeech` when the user talks while muted, at most once every 3 seconds, so that an app can say "you are muted". Off by default. With it on, a muted call sends silence from a microphone that stays on, where it otherwise mutes the microphone's track.
 - **The agent's volume.** `Conversation.setOutputVolume(volume)` sets how loud the agent plays in the conversation's calls, from 0 to 1, and `outputVolume` is the current value. The phone's volume setting is not touched. `outputLevel` is measured before it.
 - **The microphone's level.** `Conversation.inputLevel` follows how loud the microphone is, on the same scale and under the same rule as `outputLevel`. It is 0 while the microphone is muted.
 - **Echo cancellation mode.** `ConversationOptions { echoCancellation = EchoCancellationMode.SOFTWARE }` makes calls use WebRTC's software echo canceller instead of the phone's own, for phones on which the agent hears itself. The default, `AUTO`, sets the microphone up as before.

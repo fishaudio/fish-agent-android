@@ -284,12 +284,17 @@ public class Conversation internal constructor(
                 SessionDependencies(
                     // Created only once a session token is in hand: a failed session request costs no room.
                     createTransport = { token ->
-                        val call = environment.transportRegistry.plugin(token.transport)
-                            .createTransport(_audioOutput.value, CaptureOptions(options.echoCancellation))
+                        val call = environment.transportRegistry.plugin(token.transport).createTransport(
+                            _audioOutput.value,
+                            CaptureOptions(options.echoCancellation, options.mutedSpeechDetection),
+                        )
                         if (platformOwner === pending) {
                             router = call.router
                             // Before the agent's first sound, so the call never plays at another volume.
                             call.audio?.setAgentVolume(_outputVolume.value)
+                            if (options.mutedSpeechDetection) {
+                                call.audio?.setMutedSpeechListener { level -> onMutedSpeech(pending, level) }
+                            }
                             callAudio.value = call.audio
                         }
                         call.transport
@@ -361,6 +366,13 @@ public class Conversation internal constructor(
         _events.tryEmit(event)
     }
 
+    private fun onMutedSpeech(pending: PendingStart, level: Float) {
+        // Only for the call that is live, and only while it is muted: a report
+        // that was on its way when the user unmuted or hung up says nothing.
+        if (pending.cancelled || sessionStart !== pending || liveSession == null || !_micMuted.value) return
+        _events.tryEmit(ConversationEvent.MutedSpeech(level))
+    }
+
     private fun upsertMessage(key: String, role: MessageRole, text: String, isFinal: Boolean) {
         val entry = ChatMessage(key, role, text, isFinal)
         val current = _messages.value
@@ -379,6 +391,7 @@ public class Conversation internal constructor(
         if (platformOwner === owner) {
             platformOwner = null
             router = null
+            callAudio.value?.setMutedSpeechListener(null)
             callAudio.value = null
             if (serviceRunning) {
                 serviceRunning = false

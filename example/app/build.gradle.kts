@@ -14,6 +14,10 @@ val automationInRelease = providers.gradleProperty("fishAgent.automation").orNul
 // trying the software one on a phone whose own lets the agent hear itself.
 val echoCancellation = providers.gradleProperty("fishAgent.echoCancellation").orNull ?: "auto"
 
+// Whether the app is told when its user talks into a muted microphone. With
+// it on, a muted call sends silence where it otherwise mutes the microphone.
+val mutedSpeechDetection = providers.gradleProperty("fishAgent.mutedSpeechDetection").orNull == "true"
+
 android {
     namespace = "com.fishaudio.agent.example"
     compileSdk = 36
@@ -27,6 +31,7 @@ android {
         buildConfigField("String", "TOKEN_URL", "\"$tokenUrl\"")
         buildConfigField("boolean", "AUTOMATION", "true")
         buildConfigField("String", "ECHO_CANCELLATION", "\"$echoCancellation\"")
+        buildConfigField("boolean", "MUTED_SPEECH_DETECTION", "$mutedSpeechDetection")
     }
 
     buildFeatures {

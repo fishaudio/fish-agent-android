@@ -73,4 +73,16 @@ internal interface RoomAdapter {
 
     /** Captures and publishes the microphone, or mutes it. Throws when it cannot. */
     suspend fun setMicrophoneEnabled(enabled: Boolean)
+
+    /**
+     * Fills the published microphone's audio with silence, or stops doing so,
+     * from the next captured buffer on. The microphone stays published and
+     * unmuted.
+     *
+     * Returns `false`, having done nothing, when the microphone's audio does
+     * not pass through a capture processor: the room was not set up with one,
+     * or it is not on the microphone. The microphone is then muted the room's
+     * own way.
+     */
+    fun setMicrophoneSilenced(silenced: Boolean): Boolean
 }

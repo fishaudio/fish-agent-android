@@ -143,6 +143,13 @@ public final class com/fishaudio/agent/ConversationEvent$ModeChange : com/fishau
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/fishaudio/agent/ConversationEvent$MutedSpeech : com/fishaudio/agent/ConversationEvent {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLevel ()F
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/fishaudio/agent/ConversationEvent$StatusChange : com/fishaudio/agent/ConversationEvent {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getStatus ()Lcom/fishaudio/agent/ConversationStatus;
@@ -197,6 +204,7 @@ public final class com/fishaudio/agent/ConversationOptions {
 	public final fun getAudioOutput ()Lcom/fishaudio/agent/audio/AudioOutputRoute;
 	public final fun getCallNotification ()Lcom/fishaudio/agent/CallNotification;
 	public final fun getEchoCancellation ()Lcom/fishaudio/agent/audio/EchoCancellationMode;
+	public final fun getMutedSpeechDetection ()Z
 	public fun hashCode ()I
 	public final fun toBuilder ()Lcom/fishaudio/agent/ConversationOptions$Builder;
 	public fun toString ()Ljava/lang/String;
@@ -208,9 +216,11 @@ public final class com/fishaudio/agent/ConversationOptions$Builder {
 	public final fun getAudioOutput ()Lcom/fishaudio/agent/audio/AudioOutputRoute;
 	public final fun getCallNotification ()Lcom/fishaudio/agent/CallNotification;
 	public final fun getEchoCancellation ()Lcom/fishaudio/agent/audio/EchoCancellationMode;
+	public final fun getMutedSpeechDetection ()Z
 	public final fun setAudioOutput (Lcom/fishaudio/agent/audio/AudioOutputRoute;)V
 	public final fun setCallNotification (Lcom/fishaudio/agent/CallNotification;)V
 	public final fun setEchoCancellation (Lcom/fishaudio/agent/audio/EchoCancellationMode;)V
+	public final fun setMutedSpeechDetection (Z)V
 }
 
 public final class com/fishaudio/agent/ConversationOptionsKt {

@@ -34,6 +34,7 @@ class PublicTypesTest {
         assertEquals(CallNotification(), conversationOptions.callNotification)
         assertEquals("Call in progress", conversationOptions.callNotification?.title)
         assertEquals(EchoCancellationMode.AUTO, conversationOptions.echoCancellation)
+        assertFalse(conversationOptions.mutedSpeechDetection)
     }
 
     @Test
@@ -110,6 +111,13 @@ class PublicTypesTest {
         assertEquals(software.hashCode(), software.toBuilder().build().hashCode())
         assertNotEquals(software, ConversationOptions())
         assertTrue(software.toString(), "echoCancellation=software" in software.toString())
+
+        val detecting = ConversationOptions { mutedSpeechDetection = true }
+        assertTrue(detecting.toBuilder().build().mutedSpeechDetection)
+        assertEquals(detecting, detecting.toBuilder().build())
+        assertEquals(detecting.hashCode(), detecting.toBuilder().build().hashCode())
+        assertNotEquals(detecting, ConversationOptions())
+        assertTrue(detecting.toString(), "mutedSpeechDetection=true" in detecting.toString())
     }
 
     @Test
@@ -131,6 +139,10 @@ class PublicTypesTest {
         assertEquals(ConversationEvent.Connect("s1"), ConversationEvent.Connect("s1"))
         assertNotEquals(ConversationEvent.Connect("s1"), ConversationEvent.Connect("s2"))
         assertEquals(ConversationEvent.Connect("s1").hashCode(), ConversationEvent.Connect("s1").hashCode())
+        assertEquals(ConversationEvent.MutedSpeech(0.25f), ConversationEvent.MutedSpeech(0.25f))
+        assertNotEquals(ConversationEvent.MutedSpeech(0.25f), ConversationEvent.MutedSpeech(0.5f))
+        assertEquals(ConversationEvent.MutedSpeech(0.25f).hashCode(), ConversationEvent.MutedSpeech(0.25f).hashCode())
+        assertEquals("MutedSpeech(level=0.25)", ConversationEvent.MutedSpeech(0.25f).toString())
         val response: ConversationEvent = ConversationEvent.AgentResponse("seg", "hi")
         val transcript: ConversationEvent = ConversationEvent.UserTranscript("seg", "hi", true)
         assertFalse(response == transcript)

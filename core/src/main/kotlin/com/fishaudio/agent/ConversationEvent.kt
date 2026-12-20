@@ -154,6 +154,21 @@ public abstract class ConversationEvent internal constructor() {
         override fun toString(): String = "ToolCallFailed(callId=$callId, toolName=$toolName, source=$source, error=$error, httpStatus=$httpStatus)"
     }
 
+    /**
+     * The user spoke while the microphone was muted. Emitted only with
+     * [ConversationOptions.mutedSpeechDetection] on, and at most once every
+     * 3 seconds. [level] is how loud the speech was, on the scale of
+     * [Conversation.inputLevel].
+     */
+    public class MutedSpeech internal constructor(public val level: Float) : ConversationEvent() {
+        override fun equals(other: Any?): Boolean =
+            other is MutedSpeech && level == other.level
+
+        override fun hashCode(): Int = Objects.hash(level)
+
+        override fun toString(): String = "MutedSpeech(level=$level)"
+    }
+
     /** Something failed. It does not by itself mean the call ended; [Disconnect] says that. */
     public class Error internal constructor(public val error: FishAgentException) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =

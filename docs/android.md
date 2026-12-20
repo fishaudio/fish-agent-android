@@ -166,7 +166,7 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `registerFallbackClientTool(handler)` | The tool for calls to tools that have no handler of their own. `null` removes it. |
 | `close()` | Ends the call and releases the conversation. |
 
-`SessionOptions` has the same fields as the Web SDK's [session options](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/sessions.md): `origin`, `serverUrl`, `language`, `timezone`, `context`, `overrides`, `dynamicVariables`, `endUserId`, `metadata`, `toolEvents`, `clientTools`, `clientToolTimeout` and `microphone`, and one of its own, `fallbackClientTool` (see [Client tools](#client-tools)). `clientToolTimeout` is a `kotlin.time.Duration` (`15.seconds` by default) where the Web SDK counts milliseconds. `ConversationOptions` holds what the phone needs around calls: `audioOutput` (an `AudioOutputRoute`, in the package `com.fishaudio.agent.audio`), `callNotification` and `echoCancellation` (see [Echo cancellation](#echo-cancellation)).
+`SessionOptions` has the same fields as the Web SDK's [session options](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/sessions.md): `origin`, `serverUrl`, `language`, `timezone`, `context`, `overrides`, `dynamicVariables`, `endUserId`, `metadata`, `toolEvents`, `clientTools`, `clientToolTimeout` and `microphone`, and one of its own, `fallbackClientTool` (see [Client tools](#client-tools)). `clientToolTimeout` is a `kotlin.time.Duration` (`15.seconds` by default) where the Web SDK counts milliseconds. `ConversationOptions` holds what the phone needs around calls: `audioOutput` (an `AudioOutputRoute`, in the package `com.fishaudio.agent.audio`), `callNotification`, `echoCancellation` (see [Echo cancellation](#echo-cancellation)) and `mutedSpeechDetection` (see [Speech into a muted microphone](#speech-into-a-muted-microphone)).
 
 Options are built in a block, and a call can adjust the conversation's defaults the same way:
 
@@ -190,7 +190,7 @@ The same rules as the other SDKs:
 - `sendUserMessage`, `sendUserActivity` and `interrupt` do nothing when there is no call.
 - The start belongs to the conversation. Cancelling the coroutine that called `startSession` stops the wait, not the call. Call `endSession` to hang up.
 
-**Events.** `events` carries the same events as the Web SDK's [event reference](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/events.md), as subclasses of `ConversationEvent`. It replays nothing: an event emitted before you started collecting is gone, so read state from the flows. A collector that falls more than 256 events behind loses the oldest ones.
+**Events.** `events` carries the same events as the Web SDK's [event reference](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/events.md), as subclasses of `ConversationEvent`, and one of its own, `MutedSpeech` (see [Speech into a muted microphone](#speech-into-a-muted-microphone)). It replays nothing: an event emitted before you started collecting is gone, so read state from the flows. A collector that falls more than 256 events behind loses the oldest ones.
 
 **Audio levels.** `outputLevel` follows how loud the agent's voice is, for a waveform or an orb, and `inputLevel` how loud the microphone is, to show the user that they are heard. A level is the RMS of the audio over the last 30 ms, measured on the phone: silence reads 0 and a full-scale sine wave 0.71. Speech stays far below full scale, so a meter usually magnifies the value. A level is measured only while its flow is collected, and it then changes about 30 times a second. It is 0 when nobody collects it (reading `value` alone always gives 0), while its side is silent and when there is no call. Collect it only while the meter is on screen:
 
@@ -240,6 +240,34 @@ Use `SOFTWARE` when users of some phones report that the agent cuts itself off o
 The mode is read each time a call starts, and it is the same for every call of the conversation. A call in progress keeps the mode it started with. To use another one, create another `Conversation`. Noise suppression is the same in both modes.
 
 `EchoCancellationMode` is a class with constants, not an enum, like `AudioOutputRoute`: compare with the constants and keep an `else` branch.
+
+## Speech into a muted microphone
+
+People forget that they are muted and go on talking. With `mutedSpeechDetection` on, the SDK tells you when that happens, so that your app can say "you are muted":
+
+```kotlin
+val conversation = Conversation(
+    context,
+    options = ConversationOptions { mutedSpeechDetection = true },
+)
+
+conversation.events.collect { event ->
+    if (event is ConversationEvent.MutedSpeech) showMutedHint()
+}
+```
+
+`MutedSpeech` is emitted when the muted microphone picks up sound above a fixed loudness (-35 dB of full scale) for 40 ms, and then at most once every 3 seconds, so a user who goes on talking gives you one event every 3 seconds: show the hint for a few seconds each time. `level` is how loud the sound was, on the scale of `inputLevel`. The SDK compares loudness; it does not recognise speech, so a slammed door or loud music near the phone also counts. The loudness and the timing cannot be changed. All of this happens on the phone, and the audio goes nowhere.
+
+The option is off by default because it changes how mute works:
+
+| `mutedSpeechDetection` | How a call is muted | What the agent's side receives |
+|---|---|---|
+| `false` (default) | The microphone's track is muted. | A muted microphone. |
+| `true` | The microphone stays on in the call, and the SDK replaces its audio with silence before it is encoded. | A microphone that is on and silent. |
+
+In both, nothing the user says while muted leaves the phone, `micMuted` is what your app chose, and `inputLevel` reads 0 while muted. With the option on, the SDK has to hear the microphone to do its work, so the phone goes on capturing it while muted. Unmuting brings the audio back with the next 10 ms of capture. A call started without the microphone (`microphone = false`) captures nothing until the first unmute, so nothing is detected before that.
+
+The option is the same for every call of the conversation. To change it, create another `Conversation`.
 
 ## Client tools
 

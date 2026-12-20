@@ -165,6 +165,23 @@ internal class FakeCallAudio : CallAudio {
         microphoneListeners.remove(listener)
     }
 
+    /** Who this call tells about speech into a muted microphone. `null` when nobody asked. */
+    var listenerForMutedSpeech: ((Float) -> Unit)? = null
+        private set
+
+    /** How many times a listener for muted speech was set, `null` included. */
+    var mutedSpeechListenerChanges = 0
+
+    override fun setMutedSpeechListener(listener: ((level: Float) -> Unit)?) {
+        mutedSpeechListenerChanges += 1
+        listenerForMutedSpeech = listener
+    }
+
+    /** The transport heard speech in a microphone it holds silent, as it would report it: on the main dispatcher. */
+    fun reportsMutedSpeech(level: Float) {
+        listenerForMutedSpeech?.invoke(level)
+    }
+
     /** Every volume this call was given for the agent, in order. */
     val agentVolumes = ArrayList<Float>()
 

@@ -33,24 +33,38 @@ public class ConversationOptions internal constructor(builder: Builder) {
      */
     public val echoCancellation: EchoCancellationMode = builder.echoCancellation
 
+    /**
+     * Whether the SDK listens for speech into a muted microphone and emits
+     * [ConversationEvent.MutedSpeech], so that an app can tell its user "you
+     * are muted". Off by default.
+     *
+     * With it on, mute works in another way. The microphone goes on being
+     * captured and sent, and the SDK replaces its audio with silence: nothing
+     * the user says leaves the phone, and the agent receives silence instead
+     * of a muted microphone. With it off, mute is the transport's own.
+     */
+    public val mutedSpeechDetection: Boolean = builder.mutedSpeechDetection
+
     /** A builder that starts from these values. */
     public fun toBuilder(): Builder = Builder().also {
         it.audioOutput = audioOutput
         it.callNotification = callNotification
         it.echoCancellation = echoCancellation
+        it.mutedSpeechDetection = mutedSpeechDetection
     }
 
     override fun equals(other: Any?): Boolean =
         other is ConversationOptions &&
             audioOutput == other.audioOutput &&
             callNotification == other.callNotification &&
-            echoCancellation == other.echoCancellation
+            echoCancellation == other.echoCancellation &&
+            mutedSpeechDetection == other.mutedSpeechDetection
 
-    override fun hashCode(): Int = Objects.hash(audioOutput, callNotification, echoCancellation)
+    override fun hashCode(): Int = Objects.hash(audioOutput, callNotification, echoCancellation, mutedSpeechDetection)
 
     override fun toString(): String =
         "ConversationOptions(audioOutput=$audioOutput, callNotification=$callNotification, " +
-            "echoCancellation=$echoCancellation)"
+            "echoCancellation=$echoCancellation, mutedSpeechDetection=$mutedSpeechDetection)"
 
     /** Collects the values of [ConversationOptions]. Every property is described on [ConversationOptions]. */
     @FishAgentDsl
@@ -58,6 +72,7 @@ public class ConversationOptions internal constructor(builder: Builder) {
         public var audioOutput: AudioOutputRoute = AudioOutputRoute.AUTO
         public var callNotification: CallNotification? = CallNotification()
         public var echoCancellation: EchoCancellationMode = EchoCancellationMode.AUTO
+        public var mutedSpeechDetection: Boolean = false
 
         public fun build(): ConversationOptions = ConversationOptions(this)
     }

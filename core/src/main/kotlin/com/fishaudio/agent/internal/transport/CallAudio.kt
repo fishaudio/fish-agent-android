@@ -56,4 +56,12 @@ internal interface CallAudio {
      * Listeners on the agent's audio get it as it arrived, before this gain.
      */
     fun setAgentVolume(volume: Float)
+
+    /**
+     * Who to tell when somebody speaks into a muted microphone, with the
+     * level of the speech; `null` for nobody. The listener is called on the
+     * main dispatcher. Only a call created with
+     * [CaptureOptions.mutedSpeechDetection] ever calls it.
+     */
+    fun setMutedSpeechListener(listener: ((level: Float) -> Unit)?)
 }

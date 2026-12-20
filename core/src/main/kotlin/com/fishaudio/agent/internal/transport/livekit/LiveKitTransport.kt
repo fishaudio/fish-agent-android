@@ -51,7 +51,19 @@ internal class LiveKitTransport(
     private val scope: CoroutineScope,
     /** Current time in epoch ms, for the audio-ready stamp. */
     private val now: () -> Long,
+    /**
+     * Mute a published microphone by silencing its audio and not by muting
+     * its track, so that the capture processor goes on hearing it. For a room
+     * set up with a capture processor.
+     */
+    private val muteBySilence: Boolean = false,
 ) : Transport, RoomListener {
+    /** The microphone has been captured and published in this call. It stays published until the call ends. */
+    private var microphonePublished = false
+
+    /** The microphone is muted the room's own way right now, and is unmuted the same way. */
+    private var mutedByRoom = false
+
     private var callbacks: TransportCallbacks? = null
 
     /** Completed when the room first reports CONNECTED; fails if it disconnects before that. */
@@ -118,6 +130,7 @@ internal class LiveKitTransport(
         replayAgentAttributes()
         if (options.microphone) {
             room.setMicrophoneEnabled(true)
+            microphonePublished = true
         }
     }
 
@@ -131,7 +144,14 @@ internal class LiveKitTransport(
     }
 
     override suspend fun setMicEnabled(enabled: Boolean) {
+        if (muteBySilence && microphonePublished && !mutedByRoom && room.setMicrophoneSilenced(!enabled)) return
+        // Without the processor, and before the microphone is published (a
+        // call started without it captures nothing until the first unmute),
+        // the room's own mute. Also when the room could not silence the
+        // microphone: muted must never mean that audio is still sent.
         room.setMicrophoneEnabled(enabled)
+        mutedByRoom = !enabled
+        if (enabled) microphonePublished = true
     }
 
     override suspend fun sendClientEvent(message: JsonObject) {

@@ -19,7 +19,14 @@ internal fun interface AudioRouter {
  * when the call starts. A plugin applies what its technology can and ignores
  * the rest: one that captures no audio ignores all of it.
  */
-internal class CaptureOptions(val echoCancellation: EchoCancellationMode = EchoCancellationMode.AUTO)
+internal class CaptureOptions(
+    val echoCancellation: EchoCancellationMode = EchoCancellationMode.AUTO,
+    /**
+     * Mute is silence put in the microphone's audio, and speech into a muted
+     * microphone is reported through [CallAudio.setMutedSpeechListener].
+     */
+    val mutedSpeechDetection: Boolean = false,
+)
 
 /**
  * What one call gets from a plugin: its transport, the handle that routes its

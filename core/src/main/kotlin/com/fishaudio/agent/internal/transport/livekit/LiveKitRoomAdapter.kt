@@ -1,9 +1,11 @@
 package com.fishaudio.agent.internal.transport.livekit
 
 import android.content.Context
+import android.media.AudioFormat
 import com.fishaudio.agent.FishAgentErrorCode
 import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.internal.audio.CaptureProcessor
 import com.fishaudio.agent.internal.protocol.Protocol
 import com.fishaudio.agent.internal.transport.AudioRouter
 import com.fishaudio.agent.internal.transport.CallAudio
@@ -13,6 +15,7 @@ import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
 import com.twilio.audioswitch.AudioDevice
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioBufferCallback
 import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
@@ -23,6 +26,7 @@ import io.livekit.android.room.track.DataPublishReliability
 import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.Track
+import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -70,6 +74,37 @@ internal class LiveKitRoomAdapter(
 
     /** The gain on what the agent sends, as WebRTC counts it: 1 plays a track as it arrives. */
     private var agentVolume = 1.0
+
+    private var mutedSpeechListener: ((Float) -> Unit)? = null
+
+    /** The capture processor is on the microphone's way to the call. It stays there for the room's life. */
+    private var captureProcessorInstalled = false
+
+    /** `null` unless the call was set up for it. Then nothing of the SDK is on the microphone's way to the call. */
+    private val captureProcessor: CaptureProcessor? = if (!audioDevice.captureProcessor) null else {
+        // It reports on the audio record thread. The listener is called on the main dispatcher.
+        CaptureProcessor { level -> work.launch { mutedSpeechListener?.invoke(level) } }
+    }
+
+    /** What LiveKit calls with each captured buffer before it goes to WebRTC, once it is installed. */
+    private val captureCallback: AudioBufferCallback? = captureProcessor?.let { processor ->
+        object : AudioBufferCallback {
+            override fun onBuffer(
+                buffer: ByteBuffer,
+                audioFormat: Int,
+                channelCount: Int,
+                sampleRate: Int,
+                bytesRead: Int,
+                captureTimeNs: Long,
+            ): Long {
+                val sixteenBit = audioFormat == AudioFormat.ENCODING_PCM_16BIT || audioFormat == AudioFormat.ENCODING_DEFAULT
+                processor.process(buffer, bytesRead, sampleRate, channelCount, sixteenBit)
+                // What LiveKit answers when no callback is set, so that the
+                // call's timing is the same with the processor as without.
+                return 0L
+            }
+        }
+    }
 
     override var listener: RoomListener? = null
 
@@ -121,7 +156,7 @@ internal class LiveKitRoomAdapter(
             }
             is RoomEvent.TrackUnsubscribed -> if (agentVoice.isOn(event.track)) agentVoice.follow(null)
             // A reconnect publishes the microphone again.
-            is RoomEvent.Reconnected -> microphone.follow(publishedMicrophone())
+            is RoomEvent.Reconnected -> followMicrophone()
             else -> Unit
         }
         val listener = listener ?: return
@@ -187,8 +222,29 @@ internal class LiveKitRoomAdapter(
             .forEach { (_, track) -> (track as? RemoteAudioTrack)?.setVolume(agentVolume) }
     }
 
+    override fun setMutedSpeechListener(listener: ((level: Float) -> Unit)?) {
+        mutedSpeechListener = listener
+    }
+
+    override fun setMicrophoneSilenced(silenced: Boolean): Boolean {
+        val processor = captureProcessor?.takeIf { captureProcessorInstalled } ?: return false
+        processor.muted = silenced
+        return true
+    }
+
     private fun publishedMicrophone(): LocalAudioTrack? =
         room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+
+    /** The microphone's track is known, or known again: taps follow it, and the capture processor is put on it. */
+    private fun followMicrophone() {
+        val track = publishedMicrophone()
+        microphone.follow(track)
+        if (captureCallback != null && track != null) {
+            // LiveKit keeps one callback for the room's microphone, whichever track it is set through.
+            track.setAudioBufferCallback(captureCallback)
+            captureProcessorInstalled = true
+        }
+    }
 
     override suspend fun connect(url: String, token: String) {
         room.connect(url, token)
@@ -200,6 +256,7 @@ internal class LiveKitRoomAdapter(
         // The sinks go first: nothing is delivered once the call is over.
         agentVoice.close()
         microphone.close()
+        mutedSpeechListener = null
         // release() disconnects and frees the room's native resources.
         room.release()
         work.cancel()
@@ -227,7 +284,7 @@ internal class LiveKitRoomAdapter(
             throw FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "The microphone could not be published")
         }
         // The first enable creates and publishes the track. Muting keeps it.
-        microphone.follow(publishedMicrophone())
+        followMicrophone()
     }
 
     /**
