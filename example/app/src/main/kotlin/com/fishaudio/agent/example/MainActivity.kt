@@ -45,6 +45,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -115,6 +116,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var muteButton: Button
     private lateinit var routeButton: Button
     private lateinit var agentLevel: ProgressBar
+    private lateinit var microphoneLevel: ProgressBar
     private lateinit var input: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -262,26 +264,8 @@ class MainActivity : ComponentActivity() {
                 log("state", "status" to status.name, "mode" to mode.name, "muted" to muted, "route" to route.value, "endReason" to endReason?.value)
             }.collect {}
         }
-        // The SDK measures the level only while it is collected, so the meter
-        // collects it only while the screen is visible.
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                var loudest = 0f
-                launch {
-                    conversation.outputLevel.collect { level ->
-                        // Speech sits far below full scale. A square root spreads the quiet end over the bar.
-                        agentLevel.progress = (sqrt(level) * agentLevel.max).roundToInt()
-                        loudest = maxOf(loudest, level)
-                    }
-                }
-                // For scripted checks: the loudest level of each second in which the agent was heard.
-                while (true) {
-                    delay(1_000)
-                    if (loudest > 0f) log("agent-level", "loudest" to loudest)
-                    loudest = 0f
-                }
-            }
-        }
+        meter(conversation.outputLevel, agentLevel, logAs = "agent-level")
+        meter(conversation.inputLevel, microphoneLevel, logAs = "microphone-level")
         lifecycleScope.launch {
             conversation.messages.collect { messages ->
                 messagesView.text = messages.joinToString("\n\n") { it.render() }
@@ -303,6 +287,31 @@ class MainActivity : ComponentActivity() {
                     else -> Unit
                 }
                 if (event is ConversationEvent.Error) log("error", "code" to event.error.code.value, "recovered" to event.error.recovered)
+            }
+        }
+    }
+
+    /**
+     * Shows a level on a bar. The SDK measures a level only while it is
+     * collected, so the meter collects it only while the screen is visible.
+     */
+    private fun meter(level: StateFlow<Float>, bar: ProgressBar, logAs: String) {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var loudest = 0f
+                launch {
+                    level.collect { value ->
+                        // Speech sits far below full scale. A square root spreads the quiet end over the bar.
+                        bar.progress = (sqrt(value) * bar.max).roundToInt()
+                        loudest = maxOf(loudest, value)
+                    }
+                }
+                // For scripted checks: the loudest level of each second in which something was heard.
+                while (true) {
+                    delay(1_000)
+                    if (loudest > 0f) log(logAs, "loudest" to loudest)
+                    loudest = 0f
+                }
             }
         }
     }
@@ -348,10 +357,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         agentLevel = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        microphoneLevel = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         val levels = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(this@MainActivity).apply { text = "Agent " })
             addView(agentLevel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(TextView(this@MainActivity).apply { text = "  You " })
+            addView(microphoneLevel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
         input = EditText(this).apply { hint = "Type a message" }
         val send = Button(this).apply {

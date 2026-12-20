@@ -63,6 +63,7 @@ public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
 	public final fun getAudioOutput ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getEndReason ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getEvents ()Lkotlinx/coroutines/flow/SharedFlow;
+	public final fun getInputLevel ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getMessages ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getMicMuted ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getMode ()Lkotlinx/coroutines/flow/StateFlow;

@@ -151,10 +151,32 @@ internal class FakeCallAudio : CallAudio {
         agentListeners.remove(listener)
     }
 
+    val microphoneListeners = ArrayList<PcmListener>()
+
+    /** How many times the microphone's audio was tapped, over the whole call. */
+    var microphoneTaps = 0
+
+    override fun addMicrophoneAudioListener(listener: PcmListener) {
+        microphoneTaps += 1
+        microphoneListeners.add(listener)
+    }
+
+    override fun removeMicrophoneAudioListener(listener: PcmListener) {
+        microphoneListeners.remove(listener)
+    }
+
     /** The agent's voice for [millis] ms, in 10 ms buffers as WebRTC delivers them. Amplitude 0 is silence. */
-    fun agentSpeaks(amplitude: Double, millis: Int = 30) {
+    fun agentSpeaks(amplitude: Double, millis: Int = 30) = deliver(agentListeners, amplitude, millis)
+
+    /**
+     * Sound at the microphone for [millis] ms. As on a phone, it is captured
+     * whether or not the call has the microphone muted.
+     */
+    fun userSpeaks(amplitude: Double, millis: Int = 30) = deliver(microphoneListeners, amplitude, millis)
+
+    private fun deliver(listeners: List<PcmListener>, amplitude: Double, millis: Int) {
         repeat(millis / 10) {
-            agentListeners.toList().forEach { it.onPcm(sine(amplitude), TEST_SAMPLE_RATE, 1) }
+            listeners.toList().forEach { it.onPcm(sine(amplitude), TEST_SAMPLE_RATE, 1) }
         }
     }
 }

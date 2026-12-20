@@ -4,6 +4,7 @@ import android.content.Context
 import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.audio.MeasuredLevel
 import com.fishaudio.agent.internal.audio.agentLevels
+import com.fishaudio.agent.internal.audio.microphoneLevels
 import com.fishaudio.agent.internal.platform.AndroidEnvironment
 import com.fishaudio.agent.internal.platform.CallSlot
 import com.fishaudio.agent.internal.platform.ConversationEnvironment
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -118,6 +120,25 @@ public class Conversation internal constructor(
      * when there is no call. Stop collecting when the meter is not on screen.
      */
     public val outputLevel: StateFlow<Float> = MeasuredLevel(scope, callAudio) { it.agentLevels() }.flow
+
+    /**
+     * How loud the microphone is right now, from 0 to 1, to show the user
+     * that they are heard. It is measured like [outputLevel], and under the
+     * same rule: only while this flow is collected.
+     *
+     * The level is taken from the audio as the phone captures it, after the
+     * phone's own processing and before WebRTC's echo canceller, noise
+     * suppression and gain control. Where the phone's echo canceller is not
+     * in use, the agent's voice coming out of the loudspeaker shows in it.
+     *
+     * It is 0 while the microphone is muted, when there is no call and when
+     * nobody collects it.
+     */
+    public val inputLevel: StateFlow<Float> = MeasuredLevel(
+        scope,
+        // A muted microphone is not listened to at all.
+        combine(callAudio, _micMuted) { audio, muted -> audio.takeUnless { muted } },
+    ) { it.microphoneLevels() }.flow
 
     /**
      * What happens during calls. Nothing is replayed: an event emitted before

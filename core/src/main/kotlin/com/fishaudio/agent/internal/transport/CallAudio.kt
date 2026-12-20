@@ -32,4 +32,19 @@ internal interface CallAudio {
 
     /** No call reaches [listener] once this returns. */
     fun removeAgentAudioListener(listener: PcmListener)
+
+    /**
+     * Delivers the microphone's audio to [listener] from now on: what the
+     * phone captures, after the phone's own processing and before the
+     * transport's. It can be added before the microphone is captured, and it
+     * stays until it is removed or the call ends.
+     *
+     * A microphone that is muted for the call may still deliver here, since a
+     * transport mutes what it sends and not what the phone captures. Whoever
+     * must not see a muted microphone removes its listener while it is muted.
+     */
+    fun addMicrophoneAudioListener(listener: PcmListener)
+
+    /** No call reaches [listener] once this returns. */
+    fun removeMicrophoneAudioListener(listener: PcmListener)
 }

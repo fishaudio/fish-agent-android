@@ -1,13 +1,16 @@
 package com.fishaudio.agent
 
+import com.fishaudio.agent.internal.FakeCallAudio
 import com.fishaudio.agent.internal.audio.MeasuredLevel
 import com.fishaudio.agent.internal.platform.CallSlot
 import com.fishaudio.agent.internal.transport.DisconnectReasons
+import com.fishaudio.agent.internal.transport.PcmListener
 import com.fishaudio.agent.internal.transport.TransportConnectionState
 import com.fishaudio.agent.internal.validToken
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -17,10 +20,40 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 
-/** `Conversation.outputLevel`: the agent's voice as a level, measured from the call's audio. */
+/**
+ * `Conversation.outputLevel` and `Conversation.inputLevel`: one stream of a
+ * call's audio as a level. Both follow the same rules, so every test here runs
+ * once for each. What only the microphone's level does is in
+ * [ConversationInputLevelTest].
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
-class ConversationAudioLevelTest {
+@RunWith(Parameterized::class)
+class ConversationAudioLevelTest(private val stream: Stream) {
+    /** One side of the call: its level on `Conversation`, and its audio on the fake. */
+    enum class Stream(
+        internal val level: (Conversation) -> StateFlow<Float>,
+        internal val sound: (FakeCallAudio, amplitude: Double, millis: Int) -> Unit,
+        internal val listeners: (FakeCallAudio) -> List<PcmListener>,
+        internal val taps: (FakeCallAudio) -> Int,
+    ) {
+        AGENT(Conversation::outputLevel, FakeCallAudio::agentSpeaks, FakeCallAudio::agentListeners, FakeCallAudio::agentTaps),
+        MICROPHONE(
+            Conversation::inputLevel,
+            FakeCallAudio::userSpeaks,
+            FakeCallAudio::microphoneListeners,
+            FakeCallAudio::microphoneTaps,
+        ),
+    }
+
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun streams(): List<Stream> = Stream.entries
+    }
+
     private val auth = SessionAuth.Token(validToken())
 
     @After
@@ -39,37 +72,42 @@ class ConversationAudioLevelTest {
 
     /** Collects the level as an app's meter would, and keeps every value it saw. */
     private fun TestScope.meter(conversation: Conversation, seen: MutableList<Float> = ArrayList()): Job {
-        val job = backgroundScope.launch { conversation.outputLevel.collect { seen.add(it) } }
+        val job = backgroundScope.launch { stream.level(conversation).collect { seen.add(it) } }
         runCurrent()
         return job
     }
 
+    private val Conversation.level: Float get() = stream.level(this).value
+    private fun FakeEnvironment.sound(amplitude: Double, millis: Int = 30) = stream.sound(audio, amplitude, millis)
+    private val FakeCallAudio.listeners: Int get() = stream.listeners(this).size
+    private val FakeCallAudio.taps: Int get() = stream.taps(this)
+
     @Test
     fun `the level is 0 without a call`() = runTest {
         val (conversation, _) = conversation()
-        assertEquals(0f, conversation.outputLevel.value)
+        assertEquals(0f, conversation.level)
         meter(conversation)
-        assertEquals(0f, conversation.outputLevel.value)
+        assertEquals(0f, conversation.level)
     }
 
     @Test
-    fun `the level moves while the agent speaks and returns to 0 when it stops`() = runTest {
+    fun `the level moves with the sound and returns to 0 when it stops`() = runTest {
         val (conversation, environment) = conversation()
         meter(conversation)
         startCall(conversation)
 
-        environment.audio.agentSpeaks(amplitude = 1.0)
+        environment.sound(amplitude = 1.0)
         runCurrent()
-        assertEquals(0.7071f, conversation.outputLevel.value, 0.001f)
+        assertEquals(0.7071f, conversation.level, 0.001f)
 
-        environment.audio.agentSpeaks(amplitude = 0.25)
+        environment.sound(amplitude = 0.25)
         runCurrent()
-        assertEquals(0.1768f, conversation.outputLevel.value, 0.001f)
+        assertEquals(0.1768f, conversation.level, 0.001f)
 
-        // A silent agent still sends audio: silence.
-        environment.audio.agentSpeaks(amplitude = 0.0)
+        // A quiet stream still delivers audio: silence.
+        environment.sound(amplitude = 0.0)
         runCurrent()
-        assertEquals(0f, conversation.outputLevel.value)
+        assertEquals(0f, conversation.level)
     }
 
     @Test
@@ -77,19 +115,19 @@ class ConversationAudioLevelTest {
         val (conversation, environment) = conversation()
         meter(conversation)
         startCall(conversation)
-        environment.audio.agentSpeaks(amplitude = 1.0)
+        environment.sound(amplitude = 1.0)
         runCurrent()
 
         advanceTimeBy(MeasuredLevel.SILENCE_AFTER_MS - 1)
         runCurrent()
-        assertEquals("a short gap is not silence", 0.7071f, conversation.outputLevel.value, 0.001f)
+        assertEquals("a short gap is not silence", 0.7071f, conversation.level, 0.001f)
         advanceTimeBy(1)
         runCurrent()
-        assertEquals(0f, conversation.outputLevel.value)
+        assertEquals(0f, conversation.level)
 
-        environment.audio.agentSpeaks(amplitude = 1.0)
+        environment.sound(amplitude = 1.0)
         runCurrent()
-        assertEquals("and it picks up again", 0.7071f, conversation.outputLevel.value, 0.001f)
+        assertEquals("and it picks up again", 0.7071f, conversation.level, 0.001f)
     }
 
     @Test
@@ -97,14 +135,14 @@ class ConversationAudioLevelTest {
         val (conversation, environment) = conversation()
         meter(conversation)
         startCall(conversation)
-        environment.audio.agentSpeaks(amplitude = 1.0)
+        environment.sound(amplitude = 1.0)
         runCurrent()
-        assertTrue(conversation.outputLevel.value > 0f)
+        assertTrue(conversation.level > 0f)
 
         conversation.endSession()
         runCurrent()
-        assertEquals(0f, conversation.outputLevel.value)
-        assertEquals(0, environment.audio.agentListeners.size)
+        assertEquals(0f, conversation.level)
+        assertEquals(0, environment.audio.listeners)
     }
 
     @Test
@@ -112,45 +150,45 @@ class ConversationAudioLevelTest {
         val (conversation, environment) = conversation()
         meter(conversation)
         startCall(conversation)
-        environment.audio.agentSpeaks(amplitude = 1.0)
+        environment.sound(amplitude = 1.0)
         runCurrent()
 
         environment.transport.state(TransportConnectionState.DISCONNECTED, DisconnectReasons.ROOM_DELETED)
         runCurrent()
         assertEquals(ConversationStatus.ENDED, conversation.status.value)
-        assertEquals(0f, conversation.outputLevel.value)
-        assertEquals(0, environment.audio.agentListeners.size)
+        assertEquals(0f, conversation.level)
+        assertEquals(0, environment.audio.listeners)
     }
 
     @Test
     fun `nothing is measured while nobody collects the level`() = runTest {
         val (conversation, environment) = conversation()
         startCall(conversation)
-        assertEquals("a call alone taps nothing", 0, environment.audio.agentTaps)
-        environment.audio.agentSpeaks(amplitude = 1.0)
+        assertEquals("a call alone taps nothing", 0, environment.audio.taps)
+        environment.sound(amplitude = 1.0)
         runCurrent()
-        assertEquals("and reading the value starts nothing", 0f, conversation.outputLevel.value)
-        assertEquals(0, environment.audio.agentTaps)
+        assertEquals("and reading the value starts nothing", 0f, conversation.level)
+        assertEquals(0, environment.audio.taps)
 
         val first = meter(conversation)
         val second = meter(conversation)
-        assertEquals("two collectors share one tap", 1, environment.audio.agentTaps)
-        assertEquals(1, environment.audio.agentListeners.size)
-        environment.audio.agentSpeaks(amplitude = 1.0)
+        assertEquals("two collectors share one tap", 1, environment.audio.taps)
+        assertEquals(1, environment.audio.listeners)
+        environment.sound(amplitude = 1.0)
         runCurrent()
-        assertTrue(conversation.outputLevel.value > 0f)
+        assertTrue(conversation.level > 0f)
 
         first.cancelAndJoin()
         runCurrent()
-        assertEquals("one collector is still there", 1, environment.audio.agentListeners.size)
+        assertEquals("one collector is still there", 1, environment.audio.listeners)
         second.cancelAndJoin()
         runCurrent()
-        assertEquals("the last collector left: the audio is let go", 0, environment.audio.agentListeners.size)
-        assertEquals(0f, conversation.outputLevel.value)
+        assertEquals("the last collector left: the audio is let go", 0, environment.audio.listeners)
+        assertEquals(0f, conversation.level)
 
         meter(conversation)
-        assertEquals("and a new collector taps it again", 2, environment.audio.agentTaps)
-        assertEquals(1, environment.audio.agentListeners.size)
+        assertEquals("and a new collector taps it again", 2, environment.audio.taps)
+        assertEquals(1, environment.audio.listeners)
     }
 
     @Test
@@ -158,15 +196,15 @@ class ConversationAudioLevelTest {
         val (conversation, environment) = conversation()
         meter(conversation)
         startCall(conversation)
-        assertEquals(1, environment.audio.agentTaps)
+        assertEquals(1, environment.audio.taps)
 
         conversation.endSession()
         startCall(conversation)
-        assertEquals("each call's audio is tapped once", listOf(1, 1), environment.audios.map { it.agentTaps })
-        assertEquals("the ended call's audio is let go", listOf(0, 1), environment.audios.map { it.agentListeners.size })
-        environment.audio.agentSpeaks(amplitude = 0.5)
+        assertEquals("each call's audio is tapped once", listOf(1, 1), environment.audios.map { it.taps })
+        assertEquals("the ended call's audio is let go", listOf(0, 1), environment.audios.map { it.listeners })
+        environment.sound(amplitude = 0.5)
         runCurrent()
-        assertEquals(0.3536f, conversation.outputLevel.value, 0.001f)
+        assertEquals(0.3536f, conversation.level, 0.001f)
     }
 
     @Test
@@ -177,9 +215,9 @@ class ConversationAudioLevelTest {
         startCall(conversation)
         seen.clear()
 
-        // One second of speech whose loudness keeps changing, in real time.
+        // One second of sound whose loudness keeps changing, in real time.
         repeat(100) { buffer ->
-            environment.audio.agentSpeaks(amplitude = 0.1 + 0.008 * buffer, millis = 10)
+            environment.sound(amplitude = 0.1 + 0.008 * buffer, millis = 10)
             advanceTimeBy(10)
             runCurrent()
         }
@@ -211,7 +249,7 @@ class ConversationAudioLevelTest {
         runCatching { conversation.startSession(auth) }
         runCurrent()
         assertEquals(ConversationStatus.IDLE, conversation.status.value)
-        assertEquals(0, environment.audio.agentListeners.size)
-        assertEquals(0f, conversation.outputLevel.value)
+        assertEquals(0, environment.audio.listeners)
+        assertEquals(0f, conversation.level)
     }
 }

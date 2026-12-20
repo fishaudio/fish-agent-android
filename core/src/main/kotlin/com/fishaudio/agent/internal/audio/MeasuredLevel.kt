@@ -1,6 +1,7 @@
 package com.fishaudio.agent.internal.audio
 
 import com.fishaudio.agent.internal.transport.CallAudio
+import com.fishaudio.agent.internal.transport.PcmListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -16,15 +17,22 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
+/** The agent's voice as levels. See [levels]. */
+internal fun CallAudio.agentLevels(): Flow<Float> = levels(::addAgentAudioListener, ::removeAgentAudioListener)
+
+/** The microphone's audio as levels. See [levels]. */
+internal fun CallAudio.microphoneLevels(): Flow<Float> =
+    levels(::addMicrophoneAudioListener, ::removeMicrophoneAudioListener)
+
 /**
- * The agent's voice as levels. The audio is tapped while the flow is
+ * One stream of audio as levels. The audio is tapped while the flow is
  * collected and at no other time. A collector that falls behind gets the
  * newest level, not a backlog.
  */
-internal fun CallAudio.agentLevels(): Flow<Float> = callbackFlow {
+private fun levels(add: (PcmListener) -> Unit, remove: (PcmListener) -> Unit): Flow<Float> = callbackFlow {
     val meter = LevelMeter { level -> trySend(level) }
-    addAgentAudioListener(meter)
-    awaitClose { removeAgentAudioListener(meter) }
+    add(meter)
+    awaitClose { remove(meter) }
 }.conflate()
 
 /**
@@ -33,12 +41,13 @@ internal fun CallAudio.agentLevels(): Flow<Float> = callbackFlow {
  * that shows no meter pays nothing for it.
  *
  * @param scope the main dispatcher's scope; [flow] is updated on it.
- * @param audio the current call's audio. `null` without a call, and for a call whose transport offers none.
+ * @param audio the audio to measure right now. `null` when there is nothing to measure: without a call, for
+ * a call whose transport offers no audio, and whenever the stream is not to be heard.
  * @param levels the levels to read from a call's audio.
  */
 internal class MeasuredLevel(
     scope: CoroutineScope,
-    audio: StateFlow<CallAudio?>,
+    audio: Flow<CallAudio?>,
     levels: (CallAudio) -> Flow<Float>,
 ) {
     private val level = MutableStateFlow(0f)

@@ -1,6 +1,6 @@
 # Fish Agent Android example
 
-One screen that starts a voice call with an agent, shows the conversation and a level meter for the agent's voice, and lets you type, mute, switch the audio output and hang up. It uses the SDK in this repository.
+One screen that starts a voice call with an agent, shows the conversation and level meters for the agent's voice and the microphone, and lets you type, mute, switch the audio output and hang up. It uses the SDK in this repository.
 
 The app never holds the Fish API key. It asks a backend for a session token and passes the response to the SDK.
 
@@ -47,7 +47,7 @@ The release build is minified with R8 and needs no extra rules for the SDK.
 
 ## Scripted checks
 
-Debug builds can be driven with `adb`, so a call can be checked without touching the screen. Every state change and event is logged under the tag `FishExample`, and so is the agent's loudest level of each second in which it was heard (`agent-level`), while the screen is visible.
+Debug builds can be driven with `adb`, so a call can be checked without touching the screen. Every state change and event is logged under the tag `FishExample`, and so are the loudest levels of each second in which the agent (`agent-level`) or the microphone (`microphone-level`) was heard, while the screen is visible.
 
 ```sh
 adb logcat -s FishExample &
@@ -99,7 +99,7 @@ One start of the release build on the emulator failed with a 20 second timeout i
 ### Not checked yet
 
 - Audio was not listened to. The device Android reports for call audio was read instead.
-- The level meter for the agent's voice. Its arithmetic and its wiring to a call are covered by unit tests; it has not been watched during a call.
+- The level meters for the agent's voice and the microphone. Their arithmetic and their wiring to a call are covered by unit tests; they have not been watched during a call.
 - A call with the software echo canceller. An emulator test creates and releases a room set up for it; nobody has listened to such a call.
 - A wired or Bluetooth headset. Bluetooth needs the app to hold `BLUETOOTH_CONNECT` on Android 12 and later.
 - An incoming phone call during a call: whether the microphone is released, whether the call resumes, and how it ends.

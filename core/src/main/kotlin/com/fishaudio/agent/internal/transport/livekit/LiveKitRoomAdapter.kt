@@ -18,7 +18,9 @@ import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.LocalParticipant
+import io.livekit.android.room.track.AudioTrack
 import io.livekit.android.room.track.DataPublishReliability
+import io.livekit.android.room.track.LocalAudioTrack
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.Track
 import kotlinx.coroutines.CancellationException
@@ -60,11 +62,11 @@ internal class LiveKitRoomAdapter(
 
     private var released = false
 
-    /** The track that carries the agent's voice, while it is subscribed. A reconnect can replace it. */
-    private var agentTrack: RemoteAudioTrack? = null
+    /** The agent's voice: its microphone-source track, while it is subscribed. A reconnect can replace it. */
+    private val agentVoice = TrackTap()
 
-    /** What listens to the agent's voice, each with the sink that feeds it. They outlive the track. */
-    private val agentSinks = LinkedHashMap<PcmListener, AudioTrackSink>()
+    /** The phone's microphone: the local microphone track, once it is published. */
+    private val microphone = TrackTap()
 
     override var listener: RoomListener? = null
 
@@ -111,9 +113,11 @@ internal class LiveKitRoomAdapter(
         when (event) {
             is RoomEvent.TrackSubscribed ->
                 if (event.publication.source == Track.Source.MICROPHONE) {
-                    (event.track as? RemoteAudioTrack)?.let(::followAgentTrack)
+                    (event.track as? RemoteAudioTrack)?.let(agentVoice::follow)
                 }
-            is RoomEvent.TrackUnsubscribed -> if (event.track === agentTrack) followAgentTrack(null)
+            is RoomEvent.TrackUnsubscribed -> if (agentVoice.isOn(event.track)) agentVoice.follow(null)
+            // A reconnect publishes the microphone again.
+            is RoomEvent.Reconnected -> microphone.follow(publishedMicrophone())
             else -> Unit
         }
         val listener = listener ?: return
@@ -154,28 +158,23 @@ internal class LiveKitRoomAdapter(
             ?.let(handler::selectDevice)
     }
 
-    private fun followAgentTrack(track: RemoteAudioTrack?) {
-        val previous = agentTrack
-        if (previous === track) return
-        agentSinks.values.forEach { sink -> previous?.removeSink(sink) }
-        agentTrack = track
-        agentSinks.values.forEach { sink -> track?.addSink(sink) }
-    }
-
     override fun addAgentAudioListener(listener: PcmListener) {
-        if (released || listener in agentSinks) return
-        // WebRTC delivers 16-bit PCM in the device's byte order, which is little-endian on every Android ABI.
-        val sink = AudioTrackSink { audioData, bitsPerSample, sampleRate, numberOfChannels, _, _ ->
-            if (bitsPerSample == 16) listener.onPcm(audioData, sampleRate, numberOfChannels)
-        }
-        agentSinks[listener] = sink
-        agentTrack?.addSink(sink)
+        if (!released) agentVoice.add(listener)
     }
 
-    override fun removeAgentAudioListener(listener: PcmListener) {
-        val sink = agentSinks.remove(listener) ?: return
-        agentTrack?.removeSink(sink)
+    override fun removeAgentAudioListener(listener: PcmListener) = agentVoice.remove(listener)
+
+    // A sink on the local track gets what the audio device recorded, through
+    // the samples callback LiveKit sets on it: the phone's capture, before
+    // WebRTC processes it. It keeps arriving while the track is muted.
+    override fun addMicrophoneAudioListener(listener: PcmListener) {
+        if (!released) microphone.add(listener)
     }
+
+    override fun removeMicrophoneAudioListener(listener: PcmListener) = microphone.remove(listener)
+
+    private fun publishedMicrophone(): LocalAudioTrack? =
+        room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
 
     override suspend fun connect(url: String, token: String) {
         room.connect(url, token)
@@ -185,8 +184,8 @@ internal class LiveKitRoomAdapter(
         if (released) return
         released = true
         // The sinks go first: nothing is delivered once the call is over.
-        followAgentTrack(null)
-        agentSinks.clear()
+        agentVoice.close()
+        microphone.close()
         // release() disconnects and frees the room's native resources.
         room.release()
         work.cancel()
@@ -212,6 +211,50 @@ internal class LiveKitRoomAdapter(
         }
         if (enabled && !applied) {
             throw FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "The microphone could not be published")
+        }
+        // The first enable creates and publishes the track. Muting keeps it.
+        microphone.follow(publishedMicrophone())
+    }
+
+    /**
+     * The listeners of one stream of the call's audio and the track that
+     * carries it right now. Listeners outlive tracks: they can be added before
+     * there is a track and move along when it is replaced. Used on the main
+     * dispatcher only.
+     */
+    private class TrackTap {
+        private var track: AudioTrack? = null
+        private val sinks = LinkedHashMap<PcmListener, AudioTrackSink>()
+
+        fun isOn(track: Track?): Boolean = track != null && this.track === track
+
+        fun follow(track: AudioTrack?) {
+            val previous = this.track
+            if (previous === track) return
+            sinks.values.forEach { sink -> previous?.removeSink(sink) }
+            this.track = track
+            sinks.values.forEach { sink -> track?.addSink(sink) }
+        }
+
+        fun add(listener: PcmListener) {
+            if (listener in sinks) return
+            // 16-bit PCM in the device's byte order, which is little-endian on every Android ABI.
+            val sink = AudioTrackSink { audioData, bitsPerSample, sampleRate, numberOfChannels, _, _ ->
+                if (bitsPerSample == 16) listener.onPcm(audioData, sampleRate, numberOfChannels)
+            }
+            sinks[listener] = sink
+            track?.addSink(sink)
+        }
+
+        fun remove(listener: PcmListener) {
+            val sink = sinks.remove(listener) ?: return
+            track?.removeSink(sink)
+        }
+
+        /** Nothing is delivered from here on. */
+        fun close() {
+            follow(null)
+            sinks.clear()
         }
     }
 
