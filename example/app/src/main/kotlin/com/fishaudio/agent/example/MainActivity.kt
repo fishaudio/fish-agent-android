@@ -22,6 +22,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.fishaudio.agent.CallNotification
@@ -62,7 +63,18 @@ import kotlinx.coroutines.withContext
  * the device rotates and at other configuration changes; a call must not end
  * with it.
  */
-class CallViewModel(application: Application) : AndroidViewModel(application) {
+class CallViewModel(application: Application, launch: SavedStateHandle) : AndroidViewModel(application) {
+    /**
+     * A Conversation keeps the options it was created with, so this is decided
+     * once, here. It changes how mute works, so an app turns it on only to tell
+     * its user "you are muted". Here it is a build setting, which a scripted
+     * check can also turn on with the launch that creates the screen:
+     * `--es muted-speech-detection on`.
+     */
+    val mutedSpeechDetection: Boolean =
+        BuildConfig.MUTED_SPEECH_DETECTION ||
+            (BuildConfig.AUTOMATION && launch.get<String>("muted-speech-detection") == "on")
+
     val conversation = Conversation(
         context = application,
         defaults = SessionOptions {
@@ -94,9 +106,7 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             // An app sets this only when users of some phones hear the agent
             // cut itself off or answer its own words. Here it is a build setting.
             if (BuildConfig.ECHO_CANCELLATION == "software") echoCancellation = EchoCancellationMode.SOFTWARE
-            // It changes how mute works, so an app turns it on only to tell its
-            // user "you are muted". Here it is a build setting too.
-            mutedSpeechDetection = BuildConfig.MUTED_SPEECH_DETECTION
+            mutedSpeechDetection = this@CallViewModel.mutedSpeechDetection
         },
     )
 
@@ -134,7 +144,10 @@ class MainActivity : ComponentActivity() {
         setContentView(buildLayout())
         observe()
         // Only for a fresh start: a recreated Activity gets the same intent again.
-        if (savedInstanceState == null) handleAutomation(intent)
+        if (savedInstanceState == null) {
+            log("launch", "mutedSpeechDetection" to model.mutedSpeechDetection)
+            handleAutomation(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

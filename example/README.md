@@ -58,7 +58,7 @@ adb shell am start -n com.fishaudio.agent.example/.MainActivity --es cmd hangup
 
 Commands: `start`, `start-text` (no microphone), `start-public` (text is `agentId|serverUrl|origin`), `hangup`, `restart` (hang up and call again at once), `mute`, `unmute`, `msg`, `interrupt`, `route` (text is `auto`, `speaker` or `earpiece`), `volume` (text is a number from 0 to 1), `frames` (text is `on` or `off`: logs once a second how many audio frames each side of the call delivered). Grant the microphone first with `adb shell pm grant com.fishaudio.agent.example android.permission.RECORD_AUDIO`. To keep the commands in a release build, add `-PfishAgent.automation=true`.
 
-Build with `-PfishAgent.echoCancellation=software` to make calls with WebRTC's software echo canceller instead of the phone's own. Build with `-PfishAgent.mutedSpeechDetection=true` to be told when you talk into a muted microphone: the app then shows "You are muted" and logs `muted-speech`, and a muted call sends silence where it otherwise mutes the microphone.
+Build with `-PfishAgent.echoCancellation=software` to make calls with WebRTC's software echo canceller instead of the phone's own. Build with `-PfishAgent.mutedSpeechDetection=true` to be told when you talk into a muted microphone: the app then shows "You are muted" and logs `muted-speech`, and a muted call sends silence where it otherwise mutes the microphone. A scripted check can turn it on without another build, with the launch that starts the app: `adb shell am force-stop com.fishaudio.agent.example`, then `adb shell am start -n com.fishaudio.agent.example/.MainActivity --es muted-speech-detection on`. The app logs `launch mutedSpeechDetection=true` when it started that way.
 
 [`device-tests`](device-tests) runs checks like these by itself on an emulator, in CI and on your machine. The repository's README says how.
 
@@ -96,13 +96,27 @@ The microphone was checked by playing a sentence from a computer's speakers next
 
 One start of the release build on the emulator failed with a 20 second timeout in this app's own request to the local token backend, before the SDK was called. It did not happen again and the cause was not found.
 
+### On an Android 16 emulator (API 36, x86_64), in scripted calls on 2026-12-21
+
+Speech was a synthesized sentence played into the emulator's microphone.
+
+| Check | Result |
+|---|---|
+| The agent's opening line shows in `outputLevel` and arrives at the agent's frame listener | Pass. Frames of 48000 Hz, 1 channel and 480 samples, about 100 a second. |
+| Speech shows in `inputLevel` and arrives at the microphone's frame listener | Pass. Frames of 8000 Hz, 1 channel and 80 samples, about 100 a second. That is the emulator's rate; a phone's was not measured. |
+| Speech into a muted microphone does not reach the agent, and speech after unmuting does | Pass |
+| The same with muted-speech detection on, and the muted speech raises `muted-speech` | Pass. Five sentences in a row while muted: five events, no transcript. |
+| The microphone's frame listener is not called while muted, with and without the detection | Pass |
+
+The emulator's microphone goes silent in the middle of a call when the emulator stalls for longer than the 40 ms of capture its virtual sound card holds, which is common in the first minute or two after it boots. The card then hands all its buffers back at once, the sound driver in the guest reads a full lap as no progress, and capture stays stuck: the audio HAL logs `pcm_readi failed` and fills in silence until an app records anew. Pausing the emulator process for 50 ms does it every time, and a kernel trace in the guest shows the stuck position; it happens without muting and without the detection too. So a check that plays into the microphone has to look for it.
+
 ### Not checked yet
 
 - Audio was not listened to. The device Android reports for call audio was read instead.
 - The agent's volume. That the call is given the value is covered by unit tests; nobody has listened to a call at another volume.
-- The audio frame listeners (the `frames` command): that frames arrive in a real call, at what rate and in what format.
-- Speech into a muted microphone, with `-PfishAgent.mutedSpeechDetection=true`: that the notice appears, that nothing said while muted reaches the agent, and that unmuting brings the audio back.
-- The level meters for the agent's voice and the microphone. Their arithmetic and their wiring to a call are covered by unit tests; they have not been watched during a call.
+- The audio frame listeners on a phone: the microphone's format and rate there.
+- Muted-speech detection on a phone, with a person talking: the checks above used one synthesized sentence, and looked at the logged event, not at the notice on the screen.
+- The level meters on the screen. The levels the app logs were checked in calls on the emulator; nobody has watched the bars.
 - A call with the software echo canceller. An emulator test creates and releases a room set up for it; nobody has listened to such a call.
 - A wired or Bluetooth headset. Bluetooth needs the app to hold `BLUETOOTH_CONNECT` on Android 12 and later.
 - An incoming phone call during a call: whether the microphone is released, whether the call resumes, and how it ends.

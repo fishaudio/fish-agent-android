@@ -57,6 +57,7 @@ for (const { name, apk } of builds) {
 
     test("starts idle", LIMIT, async () => {
       await launch();
+      await logcat.waitFor(/^launch mutedSpeechDetection=false$/);
       await logcat.waitFor(/^state status=IDLE /);
       appPid = await pid();
       assert.ok(appPid, "the app is not running");
@@ -138,6 +139,15 @@ for (const { name, apk } of builds) {
     test("the app is still running and did not crash", LIMIT, async () => {
       assert.equal(logcat.crashed(), false, "the app crashed, see the logcat artifact");
       assert.equal(await pid(), appPid);
+    });
+
+    // Last, since it starts the app again. What the option does to a call needs a real one.
+    test("a launch can turn muted-speech detection on", LIMIT, async () => {
+      const mark = logcat.mark();
+      await launch({ mutedSpeechDetection: true });
+      await logcat.waitFor(/^launch mutedSpeechDetection=true$/, { from: mark });
+      await logcat.waitFor(/^state status=IDLE /, { from: mark });
+      assert.equal(logcat.crashed(), false, "the app crashed, see the logcat artifact");
     });
   });
 }

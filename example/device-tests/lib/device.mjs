@@ -73,8 +73,14 @@ export async function pid() {
   return out.trim() || null;
 }
 
-export async function launch() {
-  await shell(`am start -W -n ${APP}/.MainActivity`);
+/**
+ * Starts the app. With `mutedSpeechDetection` it starts in a new process,
+ * since the app decides that once, when its screen is first created.
+ */
+export async function launch({ mutedSpeechDetection = false } = {}) {
+  if (mutedSpeechDetection) await shell(`am force-stop ${APP}`);
+  const extra = mutedSpeechDetection ? " --es muted-speech-detection on" : "";
+  await shell(`am start -W -n ${APP}/.MainActivity${extra}`);
 }
 
 /** One of the app's scripted commands (see "Scripted checks" in the example's README). */
