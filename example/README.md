@@ -1,8 +1,8 @@
 # Fish Agent Android example
 
-One screen that starts a voice call with an agent, shows the conversation and level meters for the agent's voice and the microphone, and lets you type, mute, switch the audio output, set the agent's volume and hang up. It uses the SDK in this repository.
+An app that makes a voice call with an agent and puts everything the SDK offers on the screen, to read as a sample and to try each feature by hand. It uses the SDK in this repository.
 
-The app never holds the Fish API key. It asks a backend for a session token and passes the response to the SDK.
+As it comes, the app never holds the Fish API key. It asks a backend for a session token and passes the response to the SDK, which is what an app of your own does.
 
 ## Run it
 
@@ -31,15 +31,50 @@ The app never holds the Fish API key. It asks a backend for a session token and 
 
 3. Tap **Start call** and allow the microphone.
 
+## Try every feature
+
+The call screen has the call itself. **Settings**, at its top, has the options a call starts with.
+
+| To try | Where |
+|---|---|
+| Start a call, hang up, hang up and call again at once | **Start call**, **Hang up**, **Call again** |
+| The call's status, what the agent is doing, why the last call ended, the session's ID | The two lines at the top. The ID can be selected and copied. |
+| Mute and unmute | **Mute** |
+| Stop the agent's reply | **Interrupt** |
+| How loud the agent and the microphone are | The two bars |
+| A typed message, answered in text or aloud | The field at the bottom, with **Spoken reply** |
+| Telling the agent the user is active | Typing in that field does it, at most once a second, and the Events tab shows each time |
+| The chat log, streaming entries included | **Chat** |
+| The transcript segments as the SDK holds them | **Transcript** |
+| Every event of the call, with the time | **Events** |
+| Where the agent plays, how loud, and both sides' audio as frames | **Audio** |
+| A call without the microphone, the client tools and their timeout | Settings, **Call** |
+| A token backend, a public agent with or without an origin, another API server | Settings, **Session** |
+| Language, time zone, end user ID, dynamic variables, metadata, the overrides | Settings, **What the session is created with** |
+| The audio output a call starts on, the software echo canceller, muted-speech detection, a call with no notification and no service | Settings, **Conversation** |
+
+A setting is stored when it is changed and read when the next call starts. A `Conversation` keeps the options it was made with, so a change under **Conversation** makes a new one at that moment, between calls.
+
+The first **Start call** on Android 13 and later asks to allow notifications, which the call notification needs to be visible. The call works either way.
+
+## Test builds
+
+A build for testers can carry an API key and an agent, so that the APK makes calls with no token backend running:
+
+```sh
+./gradlew :app:assembleRelease -PfishAgent.testApiKey="$KEY" -PfishAgent.testAgentId="$AGENT" -PfishAgent.buildLabel="$(git rev-parse --short HEAD)"
+```
+
+Such a build starts with **API key in the app** chosen under Settings, **Session**: the app creates the session itself, the way a backend would, and then starts the call from the token as any app does. The settings screen says that the APK carries a key, and shows the build label.
+
+Anyone who has that APK can read the key out of it. Use a key made for testing, on an account whose credit you would let the testers spend, and give the APK only to people who may use that key. Never ship an app of your own this way. A build without the two properties has no key in it; a tester can still type one in the settings, where it stays on that phone.
+
 ## What to look at
 
-[`MainActivity.kt`](app/src/main/kotlin/com/fishaudio/agent/example/MainActivity.kt) is the whole app:
-
-- `CallViewModel` holds the `Conversation`, so a call survives the Activity being recreated (rotation, for one).
-- `startCall` asks for the microphone permission, fetches a session token and starts the call.
-- `observe` turns the conversation's flows (`status`, `mode`, `micMuted`, `messages`) into what is on screen.
-- The `get_device_info` client tool is passed when the `Conversation` is created. Add a client tool with that name to your agent to see it called. Any other client tool your agent calls goes to the fallback tool, which answers that the example has no tool of that name.
-- `startPublicCall` shows a public agent, which needs no backend. It opts in to `ExperimentalFishAgentApi` for the `origin` option.
+- [`MainActivity.kt`](app/src/main/kotlin/com/fishaudio/agent/example/MainActivity.kt) is the call. `startCall` asks for the microphone permission, gets the session and starts the call. `observe` turns the conversation's flows (`status`, `mode`, `micMuted`, `messages`, `events`) into what is on screen.
+- [`CallViewModel.kt`](app/src/main/kotlin/com/fishaudio/agent/example/CallViewModel.kt) holds the `Conversation`, so a call survives the Activity being recreated (rotation, for one). The `get_device_info` client tool is passed when the `Conversation` is created. Add a client tool with that name to your agent to see it called. Any other client tool your agent calls goes to the fallback tool, which answers that the example has no tool of that name.
+- [`Sessions.kt`](app/src/main/kotlin/com/fishaudio/agent/example/Sessions.kt) has the three ways a call gets its session: a token backend, a public agent, which needs no backend, and the API key of a test build.
+- [`Settings.kt`](app/src/main/kotlin/com/fishaudio/agent/example/Settings.kt) lists the settings and turns them into the SDK's options. `MainActivity` opts in to `ExperimentalFishAgentApi` for the `origin` option of a public agent.
 
 Two things in the project are for development only. Remove them in an app of your own: `android:usesCleartextTraffic` in the manifest (for the local backend over plain http), and the `includeBuild` block in `settings.gradle.kts` (an app gets the SDK from Maven Central).
 
@@ -56,9 +91,9 @@ adb shell "am start -n com.fishaudio.agent.example/.MainActivity --es cmd msg --
 adb shell am start -n com.fishaudio.agent.example/.MainActivity --es cmd hangup
 ```
 
-Commands: `start`, `start-text` (no microphone), `start-public` (text is `agentId|serverUrl|origin`), `hangup`, `restart` (hang up and call again at once), `mute`, `unmute`, `msg`, `interrupt`, `route` (text is `auto`, `speaker` or `earpiece`), `volume` (text is a number from 0 to 1), `frames` (text is `on` or `off`: logs once a second how many audio frames each side of the call delivered). Grant the microphone first with `adb shell pm grant com.fishaudio.agent.example android.permission.RECORD_AUDIO`. To keep the commands in a release build, add `-PfishAgent.automation=true`.
+Commands: `start`, `start-text` (no microphone), `start-public` (text is `agentId|serverUrl|origin`), `start-key` (text is `apiKey|agentId|serverUrl`; the text of this one is not logged), `hangup`, `restart` (hang up and call again at once), `mute`, `unmute`, `msg`, `interrupt`, `route` (text is `auto`, `speaker` or `earpiece`), `volume` (text is a number from 0 to 1), `frames` (text is `on` or `off`: logs once a second how many audio frames each side of the call delivered), `tab` (text is `chat`, `transcript`, `events` or `audio`), `settings` (opens the settings screen, which logs `settings shown`), `set` (text is `name=value`: stores a setting under the name it has in [`Settings.kt`](app/src/main/kotlin/com/fishaudio/agent/example/Settings.kt), for example `mutedSpeechDetection=true`). The app logs `conversation echoCancellation=… mutedSpeechDetection=…` for the `Conversation` it starts with and for each one it makes after that. `start`, `start-text` and `restart` get the session the way the settings say, which is the token backend unless that was changed. Grant the microphone first with `adb shell pm grant com.fishaudio.agent.example android.permission.RECORD_AUDIO`. To keep the commands in a release build, add `-PfishAgent.automation=true`.
 
-Build with `-PfishAgent.echoCancellation=software` to make calls with WebRTC's software echo canceller instead of the phone's own. Build with `-PfishAgent.mutedSpeechDetection=true` to be told when you talk into a muted microphone: the app then shows "You are muted" and logs `muted-speech`, and a muted call sends silence where it otherwise mutes the microphone. A scripted check can turn it on without another build, with the launch that starts the app: `adb shell am force-stop com.fishaudio.agent.example`, then `adb shell am start -n com.fishaudio.agent.example/.MainActivity --es muted-speech-detection on`. The app logs `launch mutedSpeechDetection=true` when it started that way.
+The software echo canceller and muted-speech detection are settings of the app. A build can also start with them on: `-PfishAgent.echoCancellation=software` makes calls with WebRTC's software echo canceller instead of the phone's own, and `-PfishAgent.mutedSpeechDetection=true` tells you when you talk into a muted microphone. The app then shows "You are muted" and logs `muted-speech`, and a muted call sends silence where it otherwise mutes the microphone. A scripted check can turn the detection on without another build, with the launch that starts the app: `adb shell am force-stop com.fishaudio.agent.example`, then `adb shell am start -n com.fishaudio.agent.example/.MainActivity --es muted-speech-detection on`. The app logs `launch mutedSpeechDetection=true` when it started that way.
 
 [`device-tests`](device-tests) runs checks like these by itself on an emulator, in CI and on your machine. The repository's README says how.
 
@@ -110,8 +145,26 @@ Speech was a synthesized sentence played into the emulator's microphone.
 
 The emulator's microphone goes silent in the middle of a call when the emulator stalls for longer than the 40 ms of capture its virtual sound card holds, which is common in the first minute or two after it boots. The card then hands all its buffers back at once, the sound driver in the guest reads a full lap as no progress, and capture stays stuck: the audio HAL logs `pcm_readi failed` and fills in silence until an app records anew. Pausing the emulator process for 50 ms does it every time, and a kernel trace in the guest shows the stuck position; it happens without muting and without the detection too. So a check that plays into the microphone has to look for it.
 
+### On Android 7 and Android 16 emulators (API 24 and 36, x86_64), in scripted checks on 2026-12-23
+
+These are the checks of the tabs, the settings screen and the test builds. The screens were looked at in pictures the checks took, on a screen 320 dp wide.
+
+| Check | Result |
+|---|---|
+| Every tab and the settings screen open, in the debug and the minified release build | Pass. The four buttons and the four tabs keep their names on one line. |
+| With the keyboard up, the message field stays in view | Pass on Android 16, which draws an app behind the keyboard. On Android 7 the keyboard did not come up in the check. |
+| A call started with an API key asks for the session with that key and the agent's ID, and the key is not in the app's log | Pass (against a local server) |
+| A changed conversation setting makes a new `Conversation` when the next call starts, and the screen follows it | Pass, there and back |
+| The scripted calls against a production agent (text, the call service in the background and with the screen off, a network loss, the microphone, levels and audio frames, mute, muted-speech detection, the release build) still pass with the app as it is now | Pass, 14 of 14, on Android 16 |
+| A build with a key and an agent inside makes a call with no token backend running | Pass, on Android 16 |
+
 ### Not checked yet
 
+- The tabs and the settings screen on a phone. Nobody has used them by hand; they were looked at in pictures from an emulator.
+- What the session settings do to a call: language, time zone, end user ID, dynamic variables, metadata and the overrides. For a public agent they are the SDK's options, which unit tests cover. With an API key they go into a request this app writes, and only the agent's ID in it is checked.
+- A spoken reply to a typed message, and telling the agent that the user is typing. The screen calls the SDK for both; no call has been made with either.
+- A call that starts on another audio output, one with no call notification, and another client tool timeout.
+- The dialog that asks to allow notifications.
 - Audio was not listened to. The device Android reports for call audio was read instead.
 - The agent's volume. That the call is given the value is covered by unit tests; nobody has listened to a call at another volume.
 - The audio frame listeners on a phone: the microphone's format and rate there.

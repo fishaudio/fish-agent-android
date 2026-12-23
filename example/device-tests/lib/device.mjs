@@ -93,9 +93,30 @@ export async function pressHome() {
   await shell("input keyevent KEYCODE_HOME");
 }
 
+export async function pressBack() {
+  await shell("input keyevent KEYCODE_BACK");
+}
+
 export async function inForeground() {
   const out = await shell("dumpsys activity activities");
   return out.split("\n").some((line) => /ResumedActivity/i.test(line) && line.includes(APP));
+}
+
+/** Whether this screen of the app is the one in front, for example `MainActivity`. */
+export async function showing(activity) {
+  const out = await shell("dumpsys activity activities");
+  return out.split("\n").some((line) => /ResumedActivity/i.test(line) && line.includes(`${APP}/.${activity}`));
+}
+
+/** A picture of the screen as `build/<name>.png`, for the CI artifact. */
+export async function screenshot(name) {
+  await mkdir(OUTPUT_DIR, { recursive: true });
+  const { stdout } = await run("adb", ["exec-out", "screencap", "-p"], {
+    encoding: "buffer",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 60_000,
+  });
+  await writeFile(`${OUTPUT_DIR}/${name}.png`, stdout);
 }
 
 /**

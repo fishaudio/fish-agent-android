@@ -42,4 +42,15 @@ jobs:
       # needs no extra rules in an app.
       - name: Build the example app
         working-directory: example
-        run: ./gradlew :app:assembleRelease
+        env:
+          # A pull request is built as its merge into the base. The label names the commit that was pushed.
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: ./gradlew :app:assembleRelease -PfishAgent.buildLabel="${COMMIT::7}"
+
+      # To try a change on a phone. It holds no key: its settings take a token
+      # backend, a public agent, or a key that the tester types.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: example-app
+          path: example/app/build/outputs/apk/release/app-release.apk
+          retention-days: 14

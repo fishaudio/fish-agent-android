@@ -19,7 +19,11 @@ import {
   noCallService,
   pid,
   poll,
+  pressBack,
   pressHome,
+  screenshot,
+  shell,
+  showing,
   sleep,
 } from "./lib/device.mjs";
 import { startFakeBackend } from "./lib/fake-backend.mjs";
@@ -134,6 +138,76 @@ for (const { name, apk } of builds) {
       // Well before the backend gives up on the request. The hangup does not wait for it.
       await noCallService({ timeoutMs: 6_000 });
       assert.deepEqual(logcat.events.slice(mark).filter((event) => event.startsWith("shown-error ")), []);
+    });
+
+    // A test build carries a key and creates the session itself. Here the
+    // key comes with the command, and the room cannot be reached.
+    test("a call started with an API key asks for the session with that key", LIMIT, async () => {
+      const mark = logcat.mark();
+      await command("start-key", `device-test-key|key-agent|${backend.url}`);
+      await logcat.waitFor(/^shown-error message=connection_failed: /, { from: mark, timeoutMs: 60_000, errorsFail: false });
+
+      const request = backend.requests.find((it) => it.method === "POST" && it.body.includes("key-agent"));
+      assert.ok(request, "the session request did not arrive");
+      assert.equal(request.headers.authorization, "Bearer device-test-key");
+      assert.equal(JSON.parse(request.body).agent_id, "key-agent");
+      assert.deepEqual(logcat.events.slice(mark).filter((event) => event.includes("device-test-key")), [], "the key is in the log");
+      await logcat.settled("IDLE");
+      await noCallService();
+    });
+
+    // A Conversation keeps the options it was made with. The app makes
+    // another one when the next call starts after such a setting changed,
+    // and the screen follows the new one.
+    test("a changed conversation setting makes a new Conversation for the next call", LIMIT, async () => {
+      const mark = logcat.mark();
+      await command("set", "mutedSpeechDetection=true");
+      await command("start-public", `unreachable|${backend.url}`);
+      const made = await logcat.waitFor(/^conversation .*mutedSpeechDetection=true$/, { from: mark, errorsFail: false });
+      await logcat.waitFor(/^state status=IDLE /, { from: made.next, errorsFail: false });
+      await logcat.waitFor(/^shown-error message=connection_failed: /, { from: made.next, timeoutMs: 60_000, errorsFail: false });
+      await logcat.settled("IDLE");
+      await noCallService();
+
+      // Back, and the Conversation with it.
+      const back = logcat.mark();
+      await command("set", "mutedSpeechDetection=false");
+      await command("start-public", `forbidden|${backend.url}`);
+      await logcat.waitFor(/^conversation .*mutedSpeechDetection=false$/, { from: back, errorsFail: false });
+      await logcat.waitFor(/^shown-error message=origin_forbidden: /, { from: back, errorsFail: false });
+      await logcat.settled("IDLE");
+    });
+
+    // After the calls above, so that the tabs have something on them. The
+    // pictures are in the CI artifact, for a look at the screens.
+    test("every tab and the settings screen show", LIMIT, async () => {
+      await launch();
+      await command("frames", "on");
+      for (const tab of ["chat", "transcript", "events", "audio"]) {
+        await command("tab", tab);
+        await sleep(1_500);
+        await screenshot(`${name}-${tab}`);
+      }
+      await command("frames", "off");
+
+      const mark = logcat.mark();
+      await command("settings");
+      await logcat.waitFor(/^settings shown$/, { from: mark, timeoutMs: 10_000 });
+      await poll("the settings screen to be in front", () => showing("SettingsActivity"));
+      // In front is not yet drawn.
+      await sleep(1_500);
+      await screenshot(`${name}-settings`);
+      await pressBack();
+      await poll("the main screen to be back", () => showing("MainActivity"));
+
+      // With the keyboard up, the field that is typed in has to stay in view. An emulator has a hardware
+      // keyboard and shows the one on the screen only when told to. The tap is where the field is.
+      await shell("settings put secure show_ime_with_hard_keyboard 1");
+      const [, width, height] = /(\d+)x(\d+)/.exec(await shell("wm size"));
+      await shell(`input tap ${Math.round(width * 0.2)} ${Math.round(height * 0.89)}`);
+      await sleep(3_000);
+      await screenshot(`${name}-typing`);
+      await shell("settings put secure show_ime_with_hard_keyboard 0");
     });
 
     test("the app is still running and did not crash", LIMIT, async () => {

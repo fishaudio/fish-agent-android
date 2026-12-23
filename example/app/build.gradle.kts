@@ -16,7 +16,24 @@ val echoCancellation = providers.gradleProperty("fishAgent.echoCancellation").or
 
 // Whether the app is told when its user talks into a muted microphone. With
 // it on, a muted call sends silence where it otherwise mutes the microphone.
+// This and the echo canceller above are what the app starts with; both can be
+// changed on its settings screen.
 val mutedSpeechDetection = providers.gradleProperty("fishAgent.mutedSpeechDetection").orNull == "true"
+
+// For a test build that is handed to testers: an API key and an agent inside
+// the APK, so that it makes calls with no token backend. Anyone who has such
+// an APK can read the key, so it is a key made for testing, and the APK goes
+// to people who may use that key. An app of your own never ships one.
+// Pass them from the environment, not as text in a script:
+//   ./gradlew :app:assembleRelease -PfishAgent.testApiKey="$KEY" -PfishAgent.testAgentId="$AGENT"
+val testApiKey = providers.gradleProperty("fishAgent.testApiKey").orNull.orEmpty()
+val testAgentId = providers.gradleProperty("fishAgent.testAgentId").orNull.orEmpty()
+
+// Shown on the settings screen, to tell one test build from another: a commit, a run, a date.
+val buildLabel = providers.gradleProperty("fishAgent.buildLabel").orNull.orEmpty()
+
+/** A value as a Java string literal, for a BuildConfig field. */
+fun quoted(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "com.fishaudio.agent.example"
@@ -32,6 +49,9 @@ android {
         buildConfigField("boolean", "AUTOMATION", "true")
         buildConfigField("String", "ECHO_CANCELLATION", "\"$echoCancellation\"")
         buildConfigField("boolean", "MUTED_SPEECH_DETECTION", "$mutedSpeechDetection")
+        buildConfigField("String", "TEST_API_KEY", quoted(testApiKey))
+        buildConfigField("String", "TEST_AGENT_ID", quoted(testAgentId))
+        buildConfigField("String", "BUILD_LABEL", quoted(buildLabel))
     }
 
     buildFeatures {

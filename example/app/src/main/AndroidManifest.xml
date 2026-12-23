@@ -6,7 +6,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- usesCleartextTraffic is only for the local token backend over plain
-         http during development. Remove it in an app of your own. -->
+         http during development. Remove it in an app of your own.
+         stateHidden: the keyboard comes up when a field is tapped, not when
+         a screen with a field on it opens. -->
     <application
         android:icon="@android:drawable/sym_call_outgoing"
         android:label="Fish Agent Example"
@@ -16,11 +18,15 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
     </application>
 </manifest>
