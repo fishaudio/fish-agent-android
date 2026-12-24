@@ -41,7 +41,7 @@ internal class AndroidEnvironment(context: Context) : ConversationEnvironment {
 
     override val tokens = SessionTokenResolver(
         http = UrlConnectionHttpClient(),
-        now = System::currentTimeMillis,
+        now = ::networkTimeOrClock,
         clientTimezone = { TimeZone.getDefault().id },
         sdkHeader = "agent-android/${FishAgentSdk.VERSION}",
         transports = transportRegistry,

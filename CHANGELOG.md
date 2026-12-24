@@ -19,6 +19,7 @@
 - **Fixed:** an audio frame listener that failed with an `Error` rather than an exception (`TODO()`, an `AssertionError`, a native library that could not be loaded) crashed the app. It is now handled like an exception: reported once in the log, and the call goes on.
 - **Fixed:** an agent that began to think and then went back to listening without a reply, having dropped the turn, left `mode` at `THINKING` until it next spoke. `mode` now goes back to `LISTENING`.
 - **Fixed:** a call whose connection was being restored as it finished connecting emitted no `Connect` event and never gave up on an agent that did not join, so it could wait forever. Both now happen once the connection is back. A connection restored while the call connected also read `CONNECTED` too early, before the microphone was published. It now reads `CONNECTING` until the call has finished connecting.
+- **Fixed:** on a phone whose clock was set several minutes ahead, every start failed with `SESSION_EXPIRED`, also with a session token that had just been made. A public agent's token, which the server has just made, is no longer checked against the phone's clock. A token passed in by the app is checked against the time Android had from the network, on Android 13 and later, and against the phone's clock before that.
 
 ## 1.0.0
 
