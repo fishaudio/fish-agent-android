@@ -17,6 +17,7 @@
 - **Fixed:** `mode` and `isSpeaking` kept the agent's last state after a call ended. They go back to `LISTENING`, with a `ModeChange` event, when a call ends or a start fails.
 - **Fixed:** `endReason` was set just after `status` became `ENDED`, so a collector of `status` could read `null`. It is now set first.
 - **Fixed:** an audio frame listener that failed with an `Error` rather than an exception (`TODO()`, an `AssertionError`, a native library that could not be loaded) crashed the app. It is now handled like an exception: reported once in the log, and the call goes on.
+- **Fixed:** an agent that began to think and then went back to listening without a reply, having dropped the turn, left `mode` at `THINKING` until it next spoke. `mode` now goes back to `LISTENING`.
 
 ## 1.0.0
 

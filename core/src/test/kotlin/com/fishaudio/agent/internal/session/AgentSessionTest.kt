@@ -1,5 +1,6 @@
 package com.fishaudio.agent.internal.session
 
+import com.fishaudio.agent.AgentMode
 import com.fishaudio.agent.ClientToolContext
 import com.fishaudio.agent.ClientToolHandler
 import com.fishaudio.agent.ConversationEvent
@@ -262,6 +263,31 @@ class AgentSessionTest {
         transport.state(TransportConnectionState.RECONNECTING)
         assertEquals(ConversationStatus.RECONNECTING, session.status)
         assertTrue(calls >= 3)
+    }
+
+    // ---- mode ----
+
+    @Test
+    fun `an agent that stops thinking without a reply goes back to listening`() = runTest {
+        val harness = SessionHarness(this)
+        val session = harness.start()
+        harness.takeEvents()
+
+        harness.transport.agentState("thinking")
+        harness.transport.agentState("listening")
+        assertEquals(AgentMode.LISTENING, session.mode)
+        assertEquals(
+            listOf(ConversationEvent.ModeChange(AgentMode.THINKING), ConversationEvent.ModeChange(AgentMode.LISTENING)),
+            harness.takeEvents(),
+        )
+
+        // With a reply, the states run ahead of the audio: the transcript ends the thinking.
+        harness.transport.agentState("thinking")
+        harness.transport.agentState("speaking")
+        harness.transport.agentState("listening")
+        assertEquals(AgentMode.THINKING, session.mode)
+        harness.transport.transcription("SG_1", MessageRole.AGENT, "Sure", isFinal = false)
+        assertEquals(AgentMode.SPEAKING, session.mode)
     }
 
     // ---- transcript ----
