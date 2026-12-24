@@ -26,7 +26,7 @@ import java.nio.ByteOrder
 internal class FrameTap(
     private val add: (CallAudio, PcmListener) -> Unit,
     private val remove: (CallAudio, PcmListener) -> Unit,
-    private val onFailure: (Exception) -> Unit = { Log.w(TAG, "An audio frame listener threw", it) },
+    private val onFailure: (Throwable) -> Unit = { Log.w(TAG, "An audio frame listener threw", it) },
 ) : PcmListener {
     private val lock = Any()
 
@@ -71,8 +71,11 @@ internal class FrameTap(
                 // audio, and what it reads moves no position but its own.
                 val buffer = pcm.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
                 listener.onAudioFrame(AudioFrame(buffer, sampleRate, channels, buffer.remaining() / 2 / channels))
-            } catch (failure: Exception) {
-                // On an audio thread nothing may escape: it would take the call down, or the app.
+            } catch (failure: Throwable) {
+                // On an audio thread nothing may escape, an Error no more than
+                // an exception (a TODO(), a native library that fails to
+                // load): it would take the app down. Rethrowing even an
+                // OutOfMemoryError here would only do the same.
                 if (!failureReported) {
                     failureReported = true
                     onFailure(failure)

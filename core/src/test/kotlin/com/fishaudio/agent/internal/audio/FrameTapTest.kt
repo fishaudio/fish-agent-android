@@ -20,7 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FrameTapTest {
-    private val failures = ArrayList<Exception>()
+    private val failures = ArrayList<Throwable>()
     private val tap = FrameTap(
         CallAudio::addAgentAudioListener,
         CallAudio::removeAgentAudioListener,
@@ -146,6 +146,23 @@ class FrameTapTest {
         repeat(5) { tap.onPcm(pcm(samples), TEST_SAMPLE_RATE, 1) }
         assertEquals("nothing escaped to the audio thread, and the audio keeps coming", 5, calls)
         assertEquals(listOf("listener 1"), failures.map { it.message })
+    }
+
+    @Test
+    fun `a listener that fails with an Error is handled like one that throws an exception`() {
+        var calls = 0
+        tap.setListener {
+            calls += 1
+            // What a listener can fail with besides an exception: TODO(), assert, a missing native library.
+            when (calls) {
+                1 -> TODO("not written yet")
+                2 -> throw AssertionError("checked")
+                else -> throw UnsatisfiedLinkError("no encoder")
+            }
+        }
+        repeat(3) { tap.onPcm(pcm(samples), TEST_SAMPLE_RATE, 1) }
+        assertEquals("nothing escaped to the audio thread, and the audio keeps coming", 3, calls)
+        assertTrue(failures.single() is NotImplementedError)
     }
 
     @Test
