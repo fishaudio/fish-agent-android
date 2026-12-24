@@ -19,6 +19,7 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -329,6 +330,28 @@ class ConversationTest {
     }
 
     @Test
+    fun `hanging up on a start that waits for the one before leaves the call slot free`() = runTest {
+        val (conversation, environment) = conversation()
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val first = async(SupervisorJob()) { conversation.startSession(auth) }
+        runCurrent()
+        // Hang up, call again and hang up again, all before the first start has let go.
+        launch { conversation.endSession() }
+        val second = async(SupervisorJob()) { conversation.startSession(auth) }
+        launch { conversation.endSession() }
+        runCurrent()
+
+        assertTrue(failure { first.await() } is ConversationStartCancelledException)
+        assertTrue(failure { second.await() } is ConversationStartCancelledException)
+        assertEquals(ConversationStatus.ENDED, conversation.status.value)
+        assertFalse(environment.serviceRunning)
+        val (other, _) = conversation()
+        assertEquals("another conversation can call", "sess-1", other.startSession(auth))
+        other.endSession()
+        assertEquals("and so can this one", "sess-1", conversation.startSession(auth))
+    }
+
+    @Test
     fun `a cancelled caller stops waiting but the call still starts`() = runTest {
         val (conversation, environment) = conversation()
         environment.nextTransport.connectGate = CompletableDeferred()
@@ -351,6 +374,89 @@ class ConversationTest {
         assertEquals(ConversationStatus.ENDED, conversation.status.value)
         assertFalse(environment.serviceRunning)
         assertTrue(failure { conversation.startSession(auth) } is IllegalStateException)
+    }
+
+    @Test
+    fun `the agent goes back to listening when the call ends`() = runTest {
+        val (conversation, environment) = conversation()
+        val seen = ArrayList<ConversationEvent>()
+        backgroundScope.launch { conversation.events.collect { seen.add(it) } }
+        runCurrent()
+        conversation.startSession(auth)
+        agentReady(environment.transport)
+        environment.transport.transcription("SG_1", MessageRole.AGENT, "Let me", isFinal = false)
+        assertTrue(conversation.isSpeaking)
+        runCurrent()
+        seen.clear()
+
+        conversation.endSession()
+        runCurrent()
+
+        assertEquals(AgentMode.LISTENING, conversation.mode.value)
+        assertFalse(conversation.isSpeaking)
+        assertEquals(
+            "the mode changes before the call shows as ended",
+            listOf(
+                ConversationEvent.ModeChange(AgentMode.LISTENING),
+                ConversationEvent.StatusChange(ConversationStatus.ENDED),
+            ),
+            seen.filter { it is ConversationEvent.ModeChange || it is ConversationEvent.StatusChange },
+        )
+    }
+
+    @Test
+    fun `the agent stops thinking when the other side ends the call`() = runTest {
+        val (conversation, environment) = conversation()
+        conversation.startSession(auth)
+        environment.transport.agentState("thinking")
+        assertEquals(AgentMode.THINKING, conversation.mode.value)
+
+        environment.transport.state(TransportConnectionState.DISCONNECTED, DisconnectReasons.ROOM_DELETED)
+
+        assertEquals(AgentMode.LISTENING, conversation.mode.value)
+    }
+
+    @Test
+    fun `a start that fails or is hung up on leaves the agent listening`() = runTest {
+        val (conversation, environment) = conversation()
+        environment.nextTransport.connectGate = CompletableDeferred()
+        environment.nextTransport.connectError = IOException("ice failed")
+        val failed = async(SupervisorJob()) { conversation.startSession(auth) }
+        runCurrent()
+        environment.transport.agentState("thinking")
+        assertEquals(AgentMode.THINKING, conversation.mode.value)
+        environment.transport.connectGate!!.complete(Unit)
+        assertTrue(failure { failed.await() } is FishAgentException)
+        assertEquals(ConversationStatus.IDLE, conversation.status.value)
+        assertEquals(AgentMode.LISTENING, conversation.mode.value)
+
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val hungUp = async(SupervisorJob()) { conversation.startSession(auth) }
+        runCurrent()
+        environment.transport.agentState("thinking")
+        conversation.endSession()
+        assertTrue(failure { hungUp.await() } is ConversationStartCancelledException)
+        assertEquals(AgentMode.LISTENING, conversation.mode.value)
+    }
+
+    @Test
+    fun `whoever sees ENDED can read why the call ended`() = runTest {
+        val (conversation, environment) = conversation()
+        val seen = ArrayList<Pair<EndReason?, AgentMode>>()
+        // Unconfined: the collector runs inside the update, as one on Dispatchers.Main.immediate can.
+        backgroundScope.launch(Dispatchers.Unconfined) {
+            conversation.status.collect {
+                if (it == ConversationStatus.ENDED) seen.add(conversation.endReason.value to conversation.mode.value)
+            }
+        }
+        conversation.startSession(auth)
+        environment.transport.agentState("thinking")
+        environment.transport.state(TransportConnectionState.DISCONNECTED, DisconnectReasons.ROOM_DELETED)
+        assertEquals(listOf(EndReason.AGENT_HANGUP to AgentMode.LISTENING), seen)
+
+        conversation.startSession(auth)
+        conversation.endSession()
+        assertEquals(EndReason.USER_HANGUP to AgentMode.LISTENING, seen.last())
     }
 
     // ---- one call per process ----
@@ -376,6 +482,32 @@ class ConversationTest {
         val (second, _) = conversation()
         first.startSession(auth)
         firstEnvironment.transport.state(TransportConnectionState.DISCONNECTED)
+        assertEquals("sess-1", second.startSession(auth))
+    }
+
+    @Test
+    fun `a start whose options block throws holds no call slot`() = runTest {
+        val (first, firstEnvironment) = conversation()
+        val (second, _) = conversation()
+
+        val error = failure { first.startSession(auth) { error("no options") } }
+
+        assertEquals("no options", error?.message)
+        assertEquals(ConversationStatus.IDLE, first.status.value)
+        assertEquals(0, firstEnvironment.transports.size)
+        assertEquals("sess-1", second.startSession(auth))
+    }
+
+    @Test
+    fun `a closed conversation frees the call slot even when its hangup failed`() = runTest {
+        val (first, firstEnvironment) = conversation()
+        val (second, _) = conversation()
+        first.startSession(auth)
+        firstEnvironment.transport.disconnectError = IOException("stuck")
+
+        first.close()
+        runCurrent()
+
         assertEquals("sess-1", second.startSession(auth))
     }
 

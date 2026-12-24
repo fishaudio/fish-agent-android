@@ -18,8 +18,11 @@ import com.fishaudio.agent.internal.transport.CaptureOptions
 import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -93,6 +96,7 @@ public class Conversation internal constructor(
     /** `IDLE` before the first call and after a start that failed. Stays `ENDED` after a call until the next one starts. */
     public val status: StateFlow<ConversationStatus> = _status.asStateFlow()
 
+    /** What the agent is doing. `LISTENING` when there is no call: it goes back to that when a call ends. */
     public val mode: StateFlow<AgentMode> = _mode.asStateFlow()
 
     public val micMuted: StateFlow<Boolean> = _micMuted.asStateFlow()
@@ -108,7 +112,10 @@ public class Conversation internal constructor(
      */
     public val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
-    /** Why the last call ended. `null` during a call and before the first one. */
+    /**
+     * Why the last call ended. `null` during a call and before the first one.
+     * It is set before [status] becomes `ENDED`, so it can be read as soon as that shows.
+     */
     public val endReason: StateFlow<EndReason?> = _endReason.asStateFlow()
 
     /**
@@ -174,7 +181,14 @@ public class Conversation internal constructor(
 
     /** One call to [startSession] that is still on its way. */
     private class PendingStart {
-        lateinit var result: Deferred<String>
+        /**
+         * The session ID, or why there is none. Exists before anything about
+         * the start is shown, and is completed by the start itself, however it ends.
+         */
+        val result = CompletableDeferred<String>()
+
+        /** The coroutine that runs the start. */
+        var job: Job? = null
 
         /** [endSession] or [close] ran while this was starting. */
         var cancelled = false
@@ -239,17 +253,16 @@ public class Conversation internal constructor(
         }
     }
 
+    @OptIn(DelicateCoroutinesApi::class)
     private fun beginStart(auth: SessionAuth, configure: SessionOptions.Builder.() -> Unit): Deferred<String> {
         check(!closed) { "This Conversation is closed" }
         liveSession?.let { return CompletableDeferred(it.sessionId) }
         val previous = starting
         if (previous != null && !previous.cancelled) return previous.result
-        check(CallSlot.claim(this)) {
-            "Another Conversation has a call in progress. Only one call can run in an app at a time."
-        }
         // The conversation's tools and its fallback tool apply to every call:
         // the block starts from them, and what it sets wins for this call.
         // Tools it names are added to the conversation's, not put in their place.
+        // Built before the call slot is claimed: a block that throws leaves nothing held.
         val sessionOptions = defaults.toBuilder()
             .apply {
                 clientTools = tools.toMap()
@@ -258,22 +271,38 @@ public class Conversation internal constructor(
             .apply(configure)
             .apply { clientTools = tools + clientTools }
             .build()
+        check(CallSlot.claim(this)) {
+            "Another Conversation has a call in progress. Only one call can run in an app at a time."
+        }
 
         val pending = PendingStart()
         starting = pending
         _messages.value = emptyList()
         _endReason.value = null
         _status.value = ConversationStatus.CONNECTING
-        pending.result = scope.async {
-            // A start that was hung up on releases what it holds before the next one begins.
-            previous?.result?.join()
-            runStart(pending, auth, sessionOptions)
+        // Atomic, so that it runs even when it is hung up on before it began:
+        // every start cleans up after itself and completes its result.
+        pending.job = scope.launch(start = CoroutineStart.ATOMIC) {
+            try {
+                pending.result.complete(runStart(pending, previous, auth, sessionOptions))
+            } catch (error: Throwable) {
+                pending.result.completeExceptionally(error)
+            }
         }
         return pending.result
     }
 
-    private suspend fun runStart(pending: PendingStart, auth: SessionAuth, sessionOptions: SessionOptions): String {
+    private suspend fun runStart(
+        pending: PendingStart,
+        previous: PendingStart?,
+        auth: SessionAuth,
+        sessionOptions: SessionOptions,
+    ): String {
         try {
+            // A start that was hung up on releases what it holds before the next
+            // one begins. Not cancellable: when this one is hung up on while it
+            // waits, it still must not give up the call slot before that.
+            withContext(NonCancellable) { previous?.result?.join() }
             if (pending.cancelled) throw ConversationStartCancelledException()
             if (sessionOptions.microphone && !environment.hasMicrophonePermission()) {
                 throw FishAgentException(
@@ -332,35 +361,61 @@ public class Conversation internal constructor(
             // Mirror, do not assume: a start without the microphone joins muted.
             _micMuted.value = started.micMuted
             feedFrameListeners()
-            _mode.value = started.mode
-            _status.value = started.status
             if (started.status == ConversationStatus.ENDED) {
                 // It ended while connecting.
-                _endReason.value = started.endReason
                 releasePlatform(pending)
+                showEnded(started.endReason)
+            } else {
+                _mode.value = started.mode
+                _status.value = started.status
             }
             return started.sessionId
         } catch (error: Throwable) {
             releasePlatform(pending)
-            if (!pending.cancelled) _status.value = ConversationStatus.IDLE
+            if (!pending.cancelled) {
+                // The agent may have begun to think before the start failed.
+                resetMode()
+                _status.value = ConversationStatus.IDLE
+            }
             throw error
         } finally {
             if (starting === pending) starting = null
         }
     }
 
+    /**
+     * Shows that the call is over. The reason and the mode come first, so
+     * that whoever sees `ENDED` reads them as they are for the ended call.
+     */
+    private fun showEnded(reason: EndReason?) {
+        _endReason.value = reason
+        resetMode()
+        _status.value = ConversationStatus.ENDED
+    }
+
+    /** Without a call the agent does nothing: what it was doing when the call ended does not go on. */
+    private fun resetMode() {
+        if (_mode.value == AgentMode.LISTENING) return
+        _mode.value = AgentMode.LISTENING
+        _events.tryEmit(ConversationEvent.ModeChange(AgentMode.LISTENING))
+    }
+
     private fun onSessionEvent(pending: PendingStart, event: ConversationEvent) {
         // A start that was hung up on shows nothing of what it still does.
         if (pending.cancelled) return
         when (event) {
-            is ConversationEvent.StatusChange ->
+            is ConversationEvent.StatusChange -> when {
+                event.status != ConversationStatus.ENDED -> _status.value = event.status
+                // A call can also end from the other side or the network. The
+                // session has its reason by now; the Disconnect event follows.
+                pending.published -> {
+                    releasePlatform(pending)
+                    showEnded(pending.session?.endReason)
+                }
                 // Before the session is published, an end is a failed start;
                 // runStart reports that as IDLE.
-                if (pending.published || event.status != ConversationStatus.ENDED) {
-                    _status.value = event.status
-                    // A call can also end from the other side or the network.
-                    if (event.status == ConversationStatus.ENDED) releasePlatform(pending)
-                }
+                else -> Unit
+            }
             is ConversationEvent.Disconnect -> if (pending.published) _endReason.value = event.reason
             is ConversationEvent.ModeChange -> _mode.value = event.mode
             is ConversationEvent.UserTranscript ->
@@ -426,10 +481,10 @@ public class Conversation internal constructor(
         val owner = sessionStart
         if (pending != null) {
             pending.cancelled = true
-            _status.value = ConversationStatus.ENDED
+            showEnded(null)
             // Stops the session request or the connect where it is, before the
             // microphone is captured. The start releases what it already holds.
-            pending.result.cancel()
+            pending.job?.cancel()
         }
         try {
             current?.end()
@@ -602,6 +657,9 @@ public class Conversation internal constructor(
                 endSession()
             } catch (_: Throwable) {
             } finally {
+                // A closed conversation makes no call again: it never keeps
+                // another one from starting, even when its hangup failed.
+                CallSlot.release(this@Conversation)
                 scope.cancel()
             }
         }
