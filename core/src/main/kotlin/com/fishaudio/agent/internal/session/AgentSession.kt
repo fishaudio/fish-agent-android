@@ -133,6 +133,15 @@ internal class AgentSession private constructor(
 
     /** The agent participant is in the room (any state seen), ready or not. */
     private var agentJoined = false
+
+    /**
+     * The transport's connect has returned. Until then the session is
+     * joining: whatever the transport reports, it is never CONNECTED before.
+     */
+    private var connectReturned = false
+
+    /** [ConversationEvent.Connect] was emitted. It is, once, the first time the session is connected. */
+    private var connectReported = false
     private val pendingMessages = ArrayList<JsonObject>()
 
     /** The agent's last `lk.agent.state`. */
@@ -316,8 +325,10 @@ internal class AgentSession private constructor(
         if (status == ConversationStatus.ENDED) return
         when (state) {
             TransportConnectionState.RECONNECTING -> setStatus(ConversationStatus.RECONNECTING)
-            TransportConnectionState.CONNECTED ->
-                if (status == ConversationStatus.RECONNECTING) setStatus(ConversationStatus.CONNECTED)
+            TransportConnectionState.CONNECTED -> if (status == ConversationStatus.RECONNECTING) {
+                // Back during the join: still joining until connect returns.
+                if (connectReturned) handleConnected() else setStatus(ConversationStatus.CONNECTING)
+            }
             TransportConnectionState.DISCONNECTED -> {
                 // In order of priority (docs/protocol.md, section 7): the user
                 // hung up; the runtime announced why; otherwise a guess from
@@ -333,6 +344,25 @@ internal class AgentSession private constructor(
                     else -> EndReason.CONNECTION_LOST
                 }
                 finalize(ended)
+            }
+        }
+    }
+
+    /**
+     * Connect has returned and the transport is connected. The first time,
+     * the session reports it and starts waiting for the agent.
+     */
+    private fun handleConnected() {
+        setStatus(ConversationStatus.CONNECTED)
+        // Also when whoever saw CONNECTED hung up there and then.
+        if (connectReported || status != ConversationStatus.CONNECTED) return
+        connectReported = true
+        emit(ConversationEvent.Connect(sessionId))
+        if (!agentJoined) {
+            joinTimer = scope.launch {
+                delay(AGENT_JOIN_TIMEOUT_MS)
+                joinTimer = null
+                abandonAgentWait()
             }
         }
     }
@@ -547,17 +577,9 @@ internal class AgentSession private constructor(
                     )
             }
 
-            if (session.status == ConversationStatus.CONNECTING) {
-                session.setStatus(ConversationStatus.CONNECTED)
-                session.emit(ConversationEvent.Connect(session.sessionId))
-            }
-            if (!session.agentJoined && session.status == ConversationStatus.CONNECTED) {
-                session.joinTimer = session.scope.launch {
-                    delay(AGENT_JOIN_TIMEOUT_MS)
-                    session.joinTimer = null
-                    session.abandonAgentWait()
-                }
-            }
+            session.connectReturned = true
+            // Reconnecting: reported once the transport is back. Ended: nothing more to report.
+            if (session.status == ConversationStatus.CONNECTING) session.handleConnected()
             return session
         }
     }
