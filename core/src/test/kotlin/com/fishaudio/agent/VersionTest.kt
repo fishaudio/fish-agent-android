@@ -11,6 +11,11 @@ class VersionTest {
     private fun declaredVersion(): String? =
         Regex("(?m)^VERSION_NAME=(.+)$").find(versionFile.readText())?.groupValues?.get(1)?.trim()
 
+    /** The dependency on the SDK, as an app's build file and the docs' install snippets write it. */
+    private val installed = Regex("\"com\\.fishaudio\\.agent:agent-android-core:([^\"]+)\"")
+
+    private fun file(path: String) = File(versionFile.parentFile, path)
+
     /** The Gradle build takes the version from gradle.properties; this checks it reached the code. */
     @Test
     fun versionMatchesGradleProperties() {
@@ -29,12 +34,24 @@ class VersionTest {
     fun theDocsNameTheVersionInGradleProperties() {
         val declared = declaredVersion()
         assertNotNull(declared)
-        val installed = Regex("\"com\\.fishaudio\\.agent:agent-android-core:([^\"]+)\"")
         val docsAtTheTag = Regex("/fish-agent-android/blob/([^/]+)/docs/")
         for (path in listOf("README.md", "docs/android.md")) {
-            val text = File(versionFile.parentFile, path).readText()
+            val text = file(path).readText()
             assertEquals("$path, install snippet", listOf(declared), installed.findAll(text).map { it.groupValues[1] }.toList())
             assertEquals("$path, docs at the tag", listOf(declared), docsAtTheTag.findAll(text).map { it.groupValues[1] }.toList())
         }
+    }
+
+    /**
+     * The example app names the release in its dependency, the line a reader
+     * copies. Its build takes the SDK from this repository whatever that line
+     * says, so nothing else notices when a release leaves it behind.
+     */
+    @Test
+    fun theExampleDependsOnTheVersionInGradleProperties() {
+        val declared = declaredVersion()
+        assertNotNull(declared)
+        val text = file("example/app/build.gradle.kts").readText()
+        assertEquals(listOf(declared), installed.findAll(text).map { it.groupValues[1] }.toList())
     }
 }

@@ -10,7 +10,7 @@ It has no UI. You build the screen; the SDK gives you the state to show.
 
 > **Status.** Calls, the microphone, audio routes, reconnection, and calls in the background and with the screen locked were checked on a Pixel 8. Headsets, phone-call interruptions and moving between Wi-Fi and cellular have not been checked yet. See [Limitations](#limitations).
 
-> **Version.** This page follows `main`, so it can describe what the release under [Install](#install) does not have yet. The [changelog](../CHANGELOG.md) lists that under *Unreleased*. To read the page as it was for that release, open [`docs/android.md` at its tag](https://github.com/fishaudio/fish-agent-android/blob/1.0.0/docs/android.md).
+> **Version.** This page follows `main`, so it can describe what the release under [Install](#install) does not have yet. The [changelog](../CHANGELOG.md) lists that under *Unreleased*. To read the page as it was for that release, open [`docs/android.md` at its tag](https://github.com/fishaudio/fish-agent-android/blob/1.1.0/docs/android.md).
 
 ## Requirements
 
@@ -38,7 +38,7 @@ Then add the SDK to your app module:
 
 ```kotlin
 dependencies {
-    implementation("com.fishaudio.agent:agent-android-core:1.0.0")
+    implementation("com.fishaudio.agent:agent-android-core:1.1.0")
 }
 ```
 

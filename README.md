@@ -18,7 +18,7 @@ if (FishAgentPermissions.requestMicrophonePermission(activity)) {
 
 ```kotlin
 dependencies {
-    implementation("com.fishaudio.agent:agent-android-core:1.0.0")
+    implementation("com.fishaudio.agent:agent-android-core:1.1.0")
 }
 ```
 
@@ -26,7 +26,7 @@ The app also needs the JitPack repository, for a dependency of LiveKit. The docs
 
 `agent-android-core` is the call itself: it has no UI and does not depend on Compose. UI components, when there are any, will be artifacts of their own on top of it.
 
-- **Docs:** [`docs/android.md`](docs/android.md). They follow `main`, so they can describe what the release above does not have yet: the [changelog](CHANGELOG.md) lists that under *Unreleased*. The docs as they were for that release are [at its tag](https://github.com/fishaudio/fish-agent-android/blob/1.0.0/docs/android.md).
+- **Docs:** [`docs/android.md`](docs/android.md). They follow `main`, so they can describe what the release above does not have yet: the [changelog](CHANGELOG.md) lists that under *Unreleased*. The docs as they were for that release are [at its tag](https://github.com/fishaudio/fish-agent-android/blob/1.1.0/docs/android.md).
 - **Example app:** [`example`](example)
 - **Requirements:** Android 7.0 (API 24). The app is built with Kotlin 2.1 or newer.
 - **iOS:** [fish-agent-ios](https://github.com/fishaudio/fish-agent-ios)
