@@ -167,7 +167,7 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `setMicrophoneAudioFrameListener(listener)` | The same for the microphone's audio. |
 | `registerClientTool(name, handler)` | For the current call and every later one. |
 | `unregisterClientTool(name)` | Removes a tool, for the current call and every later one. |
-| `registerFallbackClientTool(handler)` | The tool for calls to tools that have no handler of their own. `null` removes it. |
+| `setFallbackClientTool(handler)` | The tool for calls to tools that have no handler of their own. `null` removes it. |
 | `close()` | Ends the call and releases the conversation. |
 
 `SessionOptions` has the same fields as the Web SDK's [session options](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/sessions.md): `origin`, `serverUrl`, `language`, `timezone`, `context`, `overrides`, `dynamicVariables`, `endUserId`, `metadata`, `toolEvents`, `clientTools`, `clientToolTimeout` and `microphone`, and one of its own, `fallbackClientTool` (see [Client tools](#client-tools)). `clientToolTimeout` is a `kotlin.time.Duration` (`15.seconds` by default) where the Web SDK counts milliseconds. `ConversationOptions` holds what the phone needs around calls: `audioOutput` (an `AudioOutputRoute`, in the package `com.fishaudio.agent.audio`), `callNotification`, `echoCancellation` (see [Echo cancellation](#echo-cancellation)) and `mutedSpeechDetection` (see [Speech into a muted microphone](#speech-into-a-muted-microphone)).
@@ -341,7 +341,7 @@ SessionOptions {
 }
 ```
 
-`conversation.registerFallbackClientTool(handler)` sets it later, and `null` removes it. One call can have its own, or none: `startSession(auth) { fallbackClientTool = null }`.
+`conversation.setFallbackClientTool(handler)` sets it later, and `null` removes it. One call can have its own, or none: `startSession(auth) { fallbackClientTool = null }`.
 
 A tool with a handler of its own never reaches the fallback. The fallback follows the rules of any tool: it runs on the main thread, it gets the same time, what it returns is the result, and throwing reports a failure.
 

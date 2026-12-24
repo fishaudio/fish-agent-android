@@ -8,7 +8,7 @@
 - **The microphone's level.** `Conversation.inputLevel` follows how loud the microphone is, on the same scale and under the same rule as `outputLevel`. It is 0 while the microphone is muted.
 - **Echo cancellation mode.** `ConversationOptions { echoCancellation = EchoCancellationMode.SOFTWARE }` makes calls use WebRTC's software echo canceller instead of the phone's own, for phones on which the agent hears itself. The default, `AUTO`, sets the microphone up as before.
 - **The agent's voice level.** `Conversation.outputLevel` is a `StateFlow<Float>` from 0 to 1 that follows how loud the agent's voice is, for a waveform or an orb. It is measured on the phone from the call's audio, and only while the flow is collected.
-- **A fallback client tool.** `SessionOptions { fallbackClientTool = … }` and `Conversation.registerFallbackClientTool(handler)` set one tool that answers every call to a tool with no handler of its own. The tool's name is in `ClientToolContext.toolName`. Without a fallback, such a call fails as before.
+- **A fallback client tool.** `SessionOptions { fallbackClientTool = … }` and `Conversation.setFallbackClientTool(handler)` set one tool that answers every call to a tool with no handler of its own. The tool's name is in `ClientToolContext.toolName`. Without a fallback, such a call fails as before.
 - **`Conversation.unregisterClientTool(name)`** removes a tool, for the current call and every later one.
 - **Fixed:** a tool registered with `registerClientTool` while a call was still starting was not used in that call.
 - **Fixed:** a tool registered with `registerClientTool` under the name of a tool in the conversation's default options replaced it only in the call in progress. The default came back with the next call.

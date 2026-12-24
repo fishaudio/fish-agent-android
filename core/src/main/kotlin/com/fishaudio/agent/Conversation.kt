@@ -721,7 +721,7 @@ public class Conversation internal constructor(
      * Removes a client tool, for the current call and every later one. A call
      * to it that is already running finishes and sends its result. Later
      * calls go to the fallback tool when there is one (see
-     * [registerFallbackClientTool]) and fail as an unregistered tool
+     * [setFallbackClientTool]) and fail as an unregistered tool
      * otherwise. Does nothing when no tool has that name.
      */
     public fun unregisterClientTool(name: String) {
@@ -737,7 +737,7 @@ public class Conversation internal constructor(
      * [SessionOptions.fallbackClientTool] from the conversation's defaults.
      * `null` removes it.
      */
-    public fun registerFallbackClientTool(handler: ClientToolHandler?) {
+    public fun setFallbackClientTool(handler: ClientToolHandler?) {
         scope.launch {
             fallbackTool = handler
             activeCall?.onSession { it.setFallbackClientTool(handler) }

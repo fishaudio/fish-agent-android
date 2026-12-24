@@ -1003,7 +1003,7 @@ class ConversationTest {
         environment.transport.agent(toolCall("first"))
         runCurrent()
         // Replaces the one from the defaults, for the call that is running too.
-        conversation.registerFallbackClientTool { _, tool -> "registered: ${tool.toolName}" }
+        conversation.setFallbackClientTool { _, tool -> "registered: ${tool.toolName}" }
         runCurrent()
         environment.transport.agent(toolCall("second"))
         runCurrent()
@@ -1031,11 +1031,11 @@ class ConversationTest {
     @Test
     fun `removing the fallback tool makes unregistered tools fail again`() = runTest {
         val (conversation, environment) = conversation()
-        conversation.registerFallbackClientTool { _, _ -> "fallback" }
+        conversation.setFallbackClientTool { _, _ -> "fallback" }
         conversation.startSession(auth)
         environment.transport.agent(toolCall("first"))
         runCurrent()
-        conversation.registerFallbackClientTool(null)
+        conversation.setFallbackClientTool(null)
         runCurrent()
         environment.transport.agent(toolCall("second"))
         runCurrent()
@@ -1076,7 +1076,7 @@ class ConversationTest {
         )
 
         // A removed tool goes to the fallback when there is one, and can be registered again.
-        conversation.registerFallbackClientTool { _, tool -> "fallback: ${tool.toolName}" }
+        conversation.setFallbackClientTool { _, tool -> "fallback: ${tool.toolName}" }
         conversation.registerClientTool("registered") { _, _ -> "back" }
         runCurrent()
         environment.transport.agent(toolCall("from_defaults", callId = "call-3"))
@@ -1116,7 +1116,7 @@ class ConversationTest {
 
         conversation.registerClientTool("late") { _, _ -> "late" }
         conversation.unregisterClientTool("from_defaults")
-        conversation.registerFallbackClientTool { _, tool -> "fallback: ${tool.toolName}" }
+        conversation.setFallbackClientTool { _, tool -> "fallback: ${tool.toolName}" }
         runCurrent()
         environment.transport.connectGate!!.complete(Unit)
         start.await()

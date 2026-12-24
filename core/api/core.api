@@ -75,12 +75,12 @@ public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
 	public final fun interrupt ()V
 	public final fun isSpeaking ()Z
 	public final fun registerClientTool (Ljava/lang/String;Lcom/fishaudio/agent/ClientToolHandler;)V
-	public final fun registerFallbackClientTool (Lcom/fishaudio/agent/ClientToolHandler;)V
 	public final fun sendUserActivity ()V
 	public final fun sendUserMessage (Ljava/lang/String;Z)V
 	public static synthetic fun sendUserMessage$default (Lcom/fishaudio/agent/Conversation;Ljava/lang/String;ZILjava/lang/Object;)V
 	public final fun setAgentAudioFrameListener (Lcom/fishaudio/agent/audio/AudioFrameListener;)V
 	public final fun setAudioOutput (Lcom/fishaudio/agent/audio/AudioOutputRoute;)V
+	public final fun setFallbackClientTool (Lcom/fishaudio/agent/ClientToolHandler;)V
 	public final fun setMicMuted (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setMicrophoneAudioFrameListener (Lcom/fishaudio/agent/audio/AudioFrameListener;)V
 	public final fun setOutputVolume (F)V
