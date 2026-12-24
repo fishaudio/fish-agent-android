@@ -28,7 +28,7 @@ internal const val DEFAULT_SERVER_URL = "https://api.fish.audio"
  */
 internal class SessionTokenResolver(
     private val http: HttpClient,
-    /** Current time in epoch ms. */
+    /** The time a token's deadline is judged by, in epoch ms. */
     private val now: () -> Long,
     /** The device's IANA timezone, sent as a hint. */
     private val clientTimezone: () -> String?,
@@ -39,14 +39,16 @@ internal class SessionTokenResolver(
 ) {
     suspend fun resolve(auth: SessionAuth, options: SessionOptions): SessionToken = when (auth) {
         is SessionAuth.Token -> validate(auth.sessionToken)
-        is SessionAuth.AgentId -> validate(createPublicSession(auth.agentId, options))
+        // Its deadline is minutes away: the server has just set it. Only a
+        // phone whose clock is wrong could find it passed, so only the
+        // transport is checked.
+        is SessionAuth.AgentId -> createPublicSession(auth.agentId, options).also(::checkTransport)
         else -> throw IllegalArgumentException("This SDK cannot start a session from ${auth::class.java.name}")
     }
 
     /** The transport is checked first: an SDK that is too old should say so, whatever else is wrong. */
     fun validate(token: SessionToken): SessionToken {
-        // Throws for a transport no plugin serves.
-        transports.plugin(token.transport)
+        checkTransport(token)
         // A deadline that cannot be read does not block the call: the server enforces it anyway.
         val expiresAt = token.expiresAt?.let(Iso8601::parseEpochMs)
         if (expiresAt != null && expiresAt <= now()) {
@@ -56,6 +58,11 @@ internal class SessionTokenResolver(
             )
         }
         return token
+    }
+
+    /** Throws for a transport no plugin serves. */
+    private fun checkTransport(token: SessionToken) {
+        transports.plugin(token.transport)
     }
 
     @OptIn(ExperimentalFishAgentApi::class)
