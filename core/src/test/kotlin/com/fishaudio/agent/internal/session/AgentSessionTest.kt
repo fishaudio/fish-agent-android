@@ -139,6 +139,54 @@ class AgentSessionTest {
         assertEquals("https://api.fish.audio/v1/agent/sessions", http.requests.single().url)
     }
 
+    @Test
+    fun `a connection restored while connecting reads CONNECTED only once connect returns`() = runTest {
+        val harness = SessionHarness(this)
+        harness.transport.connectGate = CompletableDeferred()
+        val start = async { harness.start(agentReady = false) }
+        runCurrent()
+        harness.transport.state(TransportConnectionState.RECONNECTING)
+        harness.transport.state(TransportConnectionState.CONNECTED)
+        assertEquals(
+            "still joining: nothing reads CONNECTED before connect returns",
+            listOf(
+                ConversationEvent.StatusChange(ConversationStatus.RECONNECTING),
+                ConversationEvent.StatusChange(ConversationStatus.CONNECTING),
+            ),
+            harness.takeEvents(),
+        )
+
+        harness.transport.connectGate!!.complete(Unit)
+        val session = start.await()
+        assertEquals(ConversationStatus.CONNECTED, session.status)
+        assertEquals(
+            listOf(ConversationEvent.StatusChange(ConversationStatus.CONNECTED), ConversationEvent.Connect("sess-1")),
+            harness.takeEvents(),
+        )
+    }
+
+    @Test
+    fun `a start that returns while reconnecting reports the connection and waits for the agent once it is back`() = runTest {
+        val harness = SessionHarness(this)
+        harness.transport.connectGate = CompletableDeferred()
+        val start = async { harness.start(agentReady = false) }
+        runCurrent()
+        harness.transport.state(TransportConnectionState.RECONNECTING)
+        harness.transport.connectGate!!.complete(Unit)
+        val session = start.await()
+        assertEquals(ConversationStatus.RECONNECTING, session.status)
+        assertFalse(harness.events.any { it is ConversationEvent.Connect })
+
+        harness.transport.state(TransportConnectionState.CONNECTED)
+        assertEquals(ConversationStatus.CONNECTED, session.status)
+        assertEquals(1, harness.events.count { it is ConversationEvent.Connect })
+
+        // The agent never shows up: the call does not wait for it forever.
+        advanceTimeBy(AGENT_JOIN_TIMEOUT_MS + 1)
+        assertEquals(ConversationStatus.ENDED, session.status)
+        assertEquals(EndReason.CONNECTION_LOST, session.endReason)
+    }
+
     // ---- ending ----
 
     @Test

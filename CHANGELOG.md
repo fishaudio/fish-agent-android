@@ -18,6 +18,7 @@
 - **Fixed:** `endReason` was set just after `status` became `ENDED`, so a collector of `status` could read `null`. It is now set first.
 - **Fixed:** an audio frame listener that failed with an `Error` rather than an exception (`TODO()`, an `AssertionError`, a native library that could not be loaded) crashed the app. It is now handled like an exception: reported once in the log, and the call goes on.
 - **Fixed:** an agent that began to think and then went back to listening without a reply, having dropped the turn, left `mode` at `THINKING` until it next spoke. `mode` now goes back to `LISTENING`.
+- **Fixed:** a call whose connection was being restored as it finished connecting emitted no `Connect` event and never gave up on an agent that did not join, so it could wait forever. Both now happen once the connection is back. A connection restored while the call connected also read `CONNECTED` too early, before the microphone was published. It now reads `CONNECTING` until the call has finished connecting.
 
 ## 1.0.0
 
