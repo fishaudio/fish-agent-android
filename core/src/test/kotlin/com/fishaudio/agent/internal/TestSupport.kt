@@ -30,6 +30,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.JsonArray
@@ -76,9 +77,13 @@ internal class FakeTransport : Transport {
     /** When set, `connect()` waits for it. */
     var connectGate: CompletableDeferred<Unit>? = null
 
+    /** How long `connect()` takes. It then returns from the clock, as a room's connect returns from the main looper. */
+    var connectMillis = 0L
+
     override suspend fun connect(sessionToken: SessionToken, options: TransportConnectOptions) {
         callbacks = options.callbacks
         connectOptions = options
+        if (connectMillis > 0) delay(connectMillis)
         connectGate?.await()
         connectError?.let { throw it }
     }

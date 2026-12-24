@@ -73,9 +73,10 @@ internal class SessionDependencies(
     val scope: CoroutineScope,
     /**
      * Called with the session before it connects, so before the agent can
-     * call a tool. A change to its tools made from here on is never too late.
+     * call a tool. A change to its tools made from here on is never too late,
+     * and the microphone is captured only if it is unmuted when connect gets to it.
      */
-    val onCreated: (AgentSession) -> Unit = {},
+    val onCreated: suspend (AgentSession) -> Unit = {},
     /** Receives every event, synchronously, in order. */
     val onEvent: (ConversationEvent) -> Unit,
 )
@@ -177,20 +178,23 @@ internal class AgentSession private constructor(
 
     // ---- audio ----
 
-    /** After a start without the microphone, the first unmute captures and publishes it. */
+    /**
+     * After a start without the microphone, the first unmute captures and
+     * publishes it. Can be called from the session's creation on: a mute made
+     * before the microphone is captured keeps it from being captured.
+     */
     suspend fun setMicMuted(muted: Boolean) {
-        val previous = micMuted
-        micMuted = muted
         try {
             transport.setMicEnabled(!muted)
         } catch (cancelled: CancellationException) {
-            micMuted = previous
             throw cancelled
         } catch (error: Throwable) {
-            micMuted = previous
             throw error as? FishAgentException
                 ?: FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "Could not toggle the microphone", cause = error)
         }
+        // Once it is done, as the transport makes changes: in the order they
+        // were asked for, and one that failed or was given up changes nothing.
+        micMuted = muted
     }
 
     // ---- lifecycle ----
@@ -212,6 +216,9 @@ internal class AgentSession private constructor(
 
     private suspend fun endOnce() {
         endedByClient = true
+        // A call being hung up runs no client tool: none starts from here on,
+        // and one at work sends no result.
+        toolScope.cancel()
         try {
             // A graceful hangup; the participant leaving is the runtime's fallback if this is lost.
             // Bounded: while the connection is being restored a send can wait a long
@@ -559,7 +566,7 @@ internal class AgentSession private constructor(
             dependencies.onCreated(session)
 
             try {
-                transport.connect(sessionToken, TransportConnectOptions(session.Callbacks(), options.microphone))
+                transport.connect(sessionToken, TransportConnectOptions(session.Callbacks(), microphone = !session.micMuted))
             } catch (error: Throwable) {
                 // connect() can fail after the room is joined (the microphone,
                 // for one); leave it, or the room stays connected with no owner.

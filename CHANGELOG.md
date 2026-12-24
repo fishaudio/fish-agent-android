@@ -20,6 +20,12 @@
 - **Fixed:** an agent that began to think and then went back to listening without a reply, having dropped the turn, left `mode` at `THINKING` until it next spoke. `mode` now goes back to `LISTENING`.
 - **Fixed:** a call whose connection was being restored as it finished connecting emitted no `Connect` event and never gave up on an agent that did not join, so it could wait forever. Both now happen once the connection is back. A connection restored while the call connected also read `CONNECTED` too early, before the microphone was published. It now reads `CONNECTING` until the call has finished connecting.
 - **Fixed:** on a phone whose clock was set several minutes ahead, every start failed with `SESSION_EXPIRED`, also with a session token that had just been made. A public agent's token, which the server has just made, is no longer checked against the phone's clock. A token passed in by the app is checked against the time Android had from the network, on Android 13 and later, and against the phone's clock before that.
+- **Fixed:** a mute made while a call was starting was dropped, and the call captured and sent the microphone anyway. `setMicMuted` now works while a call starts, and a call muted then captures nothing until it is unmuted. `micMuted` shows the change at once.
+- **Fixed:** a message sent with `sendUserMessage` while a call was starting was dropped. It is now held until the agent is ready, like one sent once the call has connected.
+- **Fixed:** `startSession` while a call was being hung up returned that call's ID, and the call then ended. It now starts the next call, which waits for the call before to leave the room.
+- **Fixed:** what was asked of a call while it was being hung up still reached it. A message or an interrupt was sent after the goodbye, and a client tool the agent called then ran and sent its result. Nothing more is sent to a call being hung up, and no client tool runs.
+- **Changed:** `endSession` shows the call as ended as soon as it is called: `status` becomes `ENDED` with `endReason` `USER_HANGUP`, and `StatusChange` and `Disconnect` are emitted then. It still returns once the call has left the room. Until now `status` stayed `CONNECTED` until the room was left, which takes up to 2 seconds while the connection is being restored.
+- **Fixed:** a failure in work the SDK runs in the background could crash the app. It is logged instead.
 
 ## 1.0.0
 

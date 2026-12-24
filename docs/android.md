@@ -156,7 +156,7 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `transcript: List<TranscriptSegment>` | Every transcript segment of the current or last call, in conversation order. A snapshot, later segments are not added to it. |
 | `suspend startSession(auth, configure)` | Starts a call. Returns the session ID once connected. |
 | `suspend endSession()` | Hangs up. Safe at any time. |
-| `suspend setMicMuted(muted)` | |
+| `suspend setMicMuted(muted)` | Also while a call starts: a call muted then captures nothing until it is unmuted. |
 | `sendUserMessage(text, audio = false)` | A typed message. The agent answers in text only unless `audio` is true. |
 | `sendUserActivity()`, `interrupt()` | |
 | `setAudioOutput(route)` | `AUTO`, `SPEAKER` or `EARPIECE`, during a call or before one. |
@@ -184,12 +184,13 @@ conversation.startSession(auth) { microphone = false }
 
 Inside a block, a name is the option. When a variable of yours has the same name, write `this.origin = origin`. A nested block (`overrides = SessionOverrides { … }`) sets only its own options, and naming one of the outer block there does not compile.
 
-The same rules as the other SDKs:
+How a call goes:
 
-- A second `startSession` while one is on its way, or during a live call, joins that call.
+- A second `startSession` while one is on its way, or during a live call, joins that call. While a call is being hung up, `startSession` starts the next one, which waits for the call before to leave the room.
+- `endSession` shows the call as ended at once: `status` is `ENDED`, with `endReason` `USER_HANGUP` for a call that had connected. Nothing more is sent to it, and no client tool runs: one the agent calls then is not run, and one at work sends no result. `endSession` returns once the call has left the room and released the phone.
 - `endSession` during a start stops it where it is, before the microphone is captured if the call had not got that far: `startSession` throws `ConversationStartCancelledException`, and the session, if one was created, is closed.
 - A failed start puts `status` back to `IDLE`.
-- `sendUserMessage`, `sendUserActivity` and `interrupt` do nothing when there is no call.
+- `sendUserMessage` and `setMicMuted` also work while a call starts. A message is held until the agent is ready, and a mute is made before the microphone is captured. `sendUserActivity` and `interrupt` do nothing until the call has connected. None of them does anything when there is no call, or once it is hung up.
 - The start belongs to the conversation. Cancelling the coroutine that called `startSession` stops the wait, not the call. Call `endSession` to hang up.
 
 **Events.** `events` carries the same events as the Web SDK's [event reference](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/events.md), as subclasses of `ConversationEvent`, and one of its own, `MutedSpeech` (see [Speech into a muted microphone](#speech-into-a-muted-microphone)). It replays nothing: an event emitted before you started collecting is gone, so read state from the flows. A collector that falls more than 256 events behind loses the oldest ones.
@@ -258,7 +259,7 @@ conversation.events.collect { event ->
 }
 ```
 
-`MutedSpeech` is emitted when the muted microphone picks up sound above a fixed loudness (-35 dB of full scale) for 40 ms, and then at most once every 3 seconds, so a user who goes on talking gives you one event every 3 seconds: show the hint for a few seconds each time. `level` is how loud the sound was, on the scale of `inputLevel`. The SDK compares loudness; it does not recognise speech, so a slammed door or loud music near the phone also counts. The loudness and the timing cannot be changed. All of this happens on the phone, and the audio goes nowhere.
+`MutedSpeech` is emitted when the muted microphone picks up sound above a fixed loudness (-35 dB of full scale) for 40 ms, and then at most once every 3 seconds, so a user who goes on talking gives you one event every 3 seconds: show the hint for a few seconds each time. `level` is how loud the sound was, on the scale of `inputLevel`. The SDK compares loudness; it does not recognise speech, so a slammed door or loud music near the phone also counts. The loudness and the timing cannot be changed. All of this happens on the phone, and the audio goes nowhere. A microphone that has not been captured yet, in a call started without it or muted before it connected, is not listened to until it is first unmuted.
 
 The option is off by default because it changes how mute works:
 

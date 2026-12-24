@@ -1,6 +1,7 @@
 package com.fishaudio.agent.internal.platform
 
 import android.content.Context
+import android.util.Log
 import com.fishaudio.agent.CallNotification
 import com.fishaudio.agent.FishAgentPermissions
 import com.fishaudio.agent.FishAgentSdk
@@ -10,16 +11,23 @@ import com.fishaudio.agent.internal.transport.TransportRegistry
 import com.fishaudio.agent.internal.util.UrlConnectionHttpClient
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+
+private const val TAG = "FishAgent"
 
 /**
  * Everything `Conversation` needs from the device. Tests replace it; the app
  * gets [AndroidEnvironment].
  */
 internal interface ConversationEnvironment {
-    /** The conversation's own scope: single-threaded (the main dispatcher), with a supervisor job. */
+    /**
+     * The conversation's own scope: single-threaded (the main dispatcher),
+     * with a supervisor job. In the app, a failure in work launched on it is
+     * logged and goes no further; tests let it fail the test.
+     */
     val scope: CoroutineScope
     val tokens: SessionTokenResolver
 
@@ -35,7 +43,12 @@ internal interface ConversationEnvironment {
 internal class AndroidEnvironment(context: Context) : ConversationEnvironment {
     private val context = context.applicationContext
 
-    override val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // Nothing the SDK does on its own may take the app down: a background
+    // failure that slipped through is a bug in the SDK, reported in the log.
+    override val scope: CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            CoroutineExceptionHandler { _, error -> Log.e(TAG, "Background work of a call failed", error) },
+    )
 
     override val transportRegistry = TransportRegistry.builtIn(this.context, scope, System::currentTimeMillis)
 

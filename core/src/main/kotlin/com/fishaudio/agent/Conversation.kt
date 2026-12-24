@@ -99,6 +99,10 @@ public class Conversation internal constructor(
     /** What the agent is doing. `LISTENING` when there is no call: it goes back to that when a call ends. */
     public val mode: StateFlow<AgentMode> = _mode.asStateFlow()
 
+    /**
+     * Whether the microphone is muted in the current or last call. It changes
+     * once [setMicMuted] has done what it asked, also while a call is starting.
+     */
     public val micMuted: StateFlow<Boolean> = _micMuted.asStateFlow()
 
     /** The route that was asked for. It is not the device audio is playing on right now. */
@@ -179,58 +183,93 @@ public class Conversation internal constructor(
     /** Every transcript segment of the current or last call, in conversation order. A snapshot, later segments are not added to it. */
     public val transcript: List<TranscriptSegment> get() = session?.getTranscript().orEmpty()
 
-    /** One call to [startSession] that is still on its way. */
-    private class PendingStart {
+    /** How far a call has come, and how it ended. */
+    private enum class CallPhase {
+        /** [startSession] is on its way: getting a session token, connecting. */
+        STARTING,
+
+        /** Connected. */
+        LIVE,
+
+        /** [endSession] ran. The call shows as ended, and nothing its session still does is shown. */
+        HUNG_UP,
+
+        /** It ended without being hung up: its start failed, or the other side or the network ended it. */
+        ENDED,
+    }
+
+    /**
+     * One call, from [startSession] until it has let go of everything it held.
+     * Of a conversation's calls only the latest can be starting or live. The
+     * one before may still be letting go: the latest waits for that before it
+     * takes anything.
+     */
+    private class Call(
+        /** Whether the user's microphone is muted, as asked. Kept here before there is a session to tell. */
+        var micMuted: Boolean,
+    ) {
+        var phase = CallPhase.STARTING
+
         /**
          * The session ID, or why there is none. Exists before anything about
          * the start is shown, and is completed by the start itself, however it ends.
          */
         val result = CompletableDeferred<String>()
 
+        /** Completed once the call holds nothing anymore. Fails when hanging up failed. */
+        val released = CompletableDeferred<Unit>()
+
         /** The coroutine that runs the start. */
         var job: Job? = null
 
-        /** [endSession] or [close] ran while this was starting. */
-        var cancelled = false
-
-        /** This start's session became the conversation's session. */
-        var published = false
-
         /**
-         * The session, from the moment it exists. That is before it connects,
-         * and the agent can call a tool before the start returns.
+         * The session, from the moment it exists. That is before it connects:
+         * the agent can call a tool, and the user can type, before the start returns.
          */
         var session: AgentSession? = null
 
-        /** Changes to the tools made before [session] existed. Its options were already taken. */
-        val toolChanges = ArrayList<(AgentSession) -> Unit>()
+        /** What was asked of the call before [session] existed, in order. */
+        val untilCreated = ArrayList<(AgentSession) -> Unit>()
+
+        /** Does [command] to the session now, or as soon as it exists. */
+        fun onSession(command: (AgentSession) -> Unit) {
+            val created = session
+            if (created != null) command(created) else untilCreated.add(command)
+        }
     }
 
     // Everything below is written on the main dispatcher only. `session` is
     // also read by sessionId and transcript, from any thread.
+
+    /** The session of the current or last call that connected. */
     @Volatile
     private var session: AgentSession? = null
-    private var sessionStart: PendingStart? = null
-    private var starting: PendingStart? = null
+    private var latestCall: Call? = null
 
-    /** The start whose call holds the audio route and the call service. */
-    private var platformOwner: PendingStart? = null
+    /** The call that holds the audio route, the call's audio and the call service. */
+    private var platformOwner: Call? = null
     private var router: AudioRouter? = null
     private var serviceRunning = false
     private var closed = false
     private val tools = LinkedHashMap(defaults.clientTools)
     private var fallbackTool: ClientToolHandler? = defaults.fallbackClientTool
 
-    private val liveSession: AgentSession? get() = session?.takeIf { it.status != ConversationStatus.ENDED }
+    /** The call that is starting or live. What is asked of a call goes to it. */
+    private val activeCall: Call?
+        get() = latestCall?.takeIf { it.phase == CallPhase.STARTING || it.phase == CallPhase.LIVE }
+
+    private val liveSession: AgentSession? get() = latestCall?.takeIf { it.phase == CallPhase.LIVE }?.session
 
     /**
      * Starts a call and returns its session ID once it is connected. The agent
      * may still be joining then; messages sent early are held until it is ready.
      *
      * Calling this again while a start is on its way, or while a call is live,
-     * joins that call and returns its ID. The start belongs to the
-     * conversation, not to the caller: cancelling the calling coroutine stops
-     * the wait, not the call. Use [endSession] to hang up.
+     * joins that call and returns its ID. While a call is being hung up, this
+     * starts the next one, which waits for the call before to let go of the
+     * room and the phone. The start belongs to the conversation, not to the
+     * caller: cancelling the calling coroutine stops the wait, not the call.
+     * Use [endSession] to hang up.
      *
      * @param configure adjusts [SessionOptions] for this call, starting from the conversation's defaults:
      * `startSession(auth) { microphone = false }`. Client tools set here are added to the conversation's
@@ -256,9 +295,7 @@ public class Conversation internal constructor(
     @OptIn(DelicateCoroutinesApi::class)
     private fun beginStart(auth: SessionAuth, configure: SessionOptions.Builder.() -> Unit): Deferred<String> {
         check(!closed) { "This Conversation is closed" }
-        liveSession?.let { return CompletableDeferred(it.sessionId) }
-        val previous = starting
-        if (previous != null && !previous.cancelled) return previous.result
+        activeCall?.let { return it.result }
         // The conversation's tools and its fallback tool apply to every call:
         // the block starts from them, and what it sets wins for this call.
         // Tools it names are added to the conversation's, not put in their place.
@@ -275,35 +312,37 @@ public class Conversation internal constructor(
             "Another Conversation has a call in progress. Only one call can run in an app at a time."
         }
 
-        val pending = PendingStart()
-        starting = pending
+        val previous = latestCall
+        val call = Call(micMuted = !sessionOptions.microphone)
+        latestCall = call
         _messages.value = emptyList()
         _endReason.value = null
+        _micMuted.value = call.micMuted
         _status.value = ConversationStatus.CONNECTING
         // Atomic, so that it runs even when it is hung up on before it began:
-        // every start cleans up after itself and completes its result.
-        pending.job = scope.launch(start = CoroutineStart.ATOMIC) {
+        // every start lets go of what it holds and completes its result.
+        call.job = scope.launch(start = CoroutineStart.ATOMIC) {
             try {
-                pending.result.complete(runStart(pending, previous, auth, sessionOptions))
+                call.result.complete(runStart(call, previous, auth, sessionOptions))
             } catch (error: Throwable) {
-                pending.result.completeExceptionally(error)
+                call.result.completeExceptionally(error)
             }
         }
-        return pending.result
+        return call.result
     }
 
     private suspend fun runStart(
-        pending: PendingStart,
-        previous: PendingStart?,
+        call: Call,
+        previous: Call?,
         auth: SessionAuth,
         sessionOptions: SessionOptions,
     ): String {
         try {
-            // A start that was hung up on releases what it holds before the next
-            // one begins. Not cancellable: when this one is hung up on while it
+            // The call before lets go of the room and the phone before this one
+            // takes them. Not cancellable: when this one is hung up on while it
             // waits, it still must not give up the call slot before that.
-            withContext(NonCancellable) { previous?.result?.join() }
-            if (pending.cancelled) throw ConversationStartCancelledException()
+            withContext(NonCancellable) { previous?.released?.join() }
+            if (call.phase != CallPhase.STARTING) throw ConversationStartCancelledException()
             if (sessionOptions.microphone && !environment.hasMicrophonePermission()) {
                 throw FishAgentException(
                     FishAgentErrorCode.MIC_PERMISSION_DENIED,
@@ -311,76 +350,91 @@ public class Conversation internal constructor(
                         "FishAgentPermissions.requestMicrophonePermission",
                 )
             }
-            platformOwner = pending
-            if (sessionOptions.microphone) startCallService()
+            platformOwner = call
+            // Also for a call started without the microphone and unmuted while it waited.
+            if (sessionOptions.microphone || !call.micMuted) startCallService()
             val started = AgentSession.start(
                 auth,
                 sessionOptions,
                 SessionDependencies(
                     // Created only once a session token is in hand: a failed session request costs no room.
                     createTransport = { token ->
-                        val call = environment.transportRegistry.plugin(token.transport).createTransport(
+                        val created = environment.transportRegistry.plugin(token.transport).createTransport(
                             _audioOutput.value,
                             CaptureOptions(options.echoCancellation, options.mutedSpeechDetection),
                         )
-                        if (platformOwner === pending) {
-                            router = call.router
+                        // A call hung up on by now shows nothing of its audio.
+                        if (call.phase == CallPhase.STARTING) {
+                            router = created.router
                             // Before the agent's first sound, so the call never plays at another volume.
-                            call.audio?.setAgentVolume(_outputVolume.value)
+                            created.audio?.setAgentVolume(_outputVolume.value)
                             if (options.mutedSpeechDetection) {
-                                call.audio?.setMutedSpeechListener { level -> onMutedSpeech(pending, level) }
+                                created.audio?.setMutedSpeechListener { level -> onMutedSpeech(call, level) }
                             }
-                            callAudio.value = call.audio
+                            callAudio.value = created.audio
                             feedFrameListeners()
                         }
-                        call.transport
+                        created.transport
                     },
                     tokens = environment.tokens,
                     scope = scope,
-                    onEvent = { event -> onSessionEvent(pending, event) },
-                    onCreated = { created ->
-                        pending.session = created
-                        pending.toolChanges.forEach { change -> change(created) }
-                        pending.toolChanges.clear()
-                    },
+                    onEvent = { event -> onSessionEvent(call, event) },
+                    onCreated = { created -> onSessionCreated(call, created) },
                 ),
             )
-            // endSession or close may have run while the session was being
-            // set up. That late session never becomes the conversation's: it
-            // is closed before it can keep the microphone or the connection.
-            if (pending.cancelled) {
-                try {
-                    started.end()
-                } catch (_: Throwable) {
+            when {
+                // Live since its session connected, and perhaps hung up since: a hangup lets go by itself.
+                session === started -> Unit
+                // endSession or close ran before it connected. That late
+                // session never becomes the conversation's: it is closed
+                // before it can keep the microphone or the connection, and
+                // before the call slot is given up, cancelled or not.
+                call.phase == CallPhase.HUNG_UP -> {
+                    withContext(NonCancellable) {
+                        try {
+                            started.end()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    throw ConversationStartCancelledException()
                 }
-                throw ConversationStartCancelledException()
-            }
-            session = started
-            sessionStart = pending
-            pending.published = true
-            // Mirror, do not assume: a start without the microphone joins muted.
-            _micMuted.value = started.micMuted
-            feedFrameListeners()
-            if (started.status == ConversationStatus.ENDED) {
+                // Connect returned while the connection is being restored: live all the same.
+                started.status == ConversationStatus.RECONNECTING -> goLive(call, started)
                 // It ended while connecting.
-                releasePlatform(pending)
-                showEnded(started.endReason)
-            } else {
-                _mode.value = started.mode
-                _status.value = started.status
+                else -> {
+                    session = started
+                    call.phase = CallPhase.ENDED
+                    letGo(call)
+                    showEnded(started.endReason)
+                }
             }
             return started.sessionId
         } catch (error: Throwable) {
-            releasePlatform(pending)
-            if (!pending.cancelled) {
+            // A start that was hung up on already shows that the call ended.
+            val failed = call.phase == CallPhase.STARTING
+            if (failed) call.phase = CallPhase.ENDED
+            letGo(call)
+            if (failed) {
                 // The agent may have begun to think before the start failed.
                 resetMode()
                 _status.value = ConversationStatus.IDLE
             }
             throw error
-        } finally {
-            if (starting === pending) starting = null
         }
+    }
+
+    /** [call]'s session has connected: from here on the call is the conversation's, and what is asked of it goes to its session. */
+    private fun goLive(call: Call, started: AgentSession) {
+        session = started
+        call.phase = CallPhase.LIVE
+    }
+
+    /** What was asked of [call] before its session existed is done to the session, before it connects. */
+    private suspend fun onSessionCreated(call: Call, created: AgentSession) {
+        call.session = created
+        if (created.micMuted != call.micMuted) created.setMicMuted(call.micMuted)
+        call.untilCreated.forEach { command -> command(created) }
+        call.untilCreated.clear()
     }
 
     /**
@@ -400,23 +454,28 @@ public class Conversation internal constructor(
         _events.tryEmit(ConversationEvent.ModeChange(AgentMode.LISTENING))
     }
 
-    private fun onSessionEvent(pending: PendingStart, event: ConversationEvent) {
-        // A start that was hung up on shows nothing of what it still does.
-        if (pending.cancelled) return
+    private fun onSessionEvent(call: Call, event: ConversationEvent) {
+        // A call that was hung up already shows that it ended.
+        if (call.phase == CallPhase.HUNG_UP) return
         when (event) {
-            is ConversationEvent.StatusChange -> when {
-                event.status != ConversationStatus.ENDED -> _status.value = event.status
+            is ConversationEvent.StatusChange -> when (event.status) {
                 // A call can also end from the other side or the network. The
                 // session has its reason by now; the Disconnect event follows.
-                pending.published -> {
-                    releasePlatform(pending)
-                    showEnded(pending.session?.endReason)
+                // Before the call is live, an end is a failed start; runStart
+                // reports that as IDLE.
+                ConversationStatus.ENDED -> if (call.phase == CallPhase.LIVE) {
+                    call.phase = CallPhase.ENDED
+                    letGo(call)
+                    showEnded(call.session?.endReason)
                 }
-                // Before the session is published, an end is a failed start;
-                // runStart reports that as IDLE.
-                else -> Unit
+                // The session reads CONNECTED once connect has returned. The
+                // call is live before anyone sees it connected, and can talk to it.
+                ConversationStatus.CONNECTED -> {
+                    if (call.phase == CallPhase.STARTING) goLive(call, checkNotNull(call.session))
+                    _status.value = event.status
+                }
+                else -> _status.value = event.status
             }
-            is ConversationEvent.Disconnect -> if (pending.published) _endReason.value = event.reason
             is ConversationEvent.ModeChange -> _mode.value = event.mode
             is ConversationEvent.UserTranscript ->
                 upsertMessage("user-${event.segmentId}", MessageRole.USER, event.text, event.isFinal)
@@ -426,13 +485,15 @@ public class Conversation internal constructor(
                 upsertMessage("agent-${event.segmentId}", MessageRole.AGENT, event.text, true)
             else -> Unit
         }
-        _events.tryEmit(event)
+        // Also when whoever was told of it just now hung up: the end, which
+        // the hangup has emitted, stays the last thing the call emits.
+        if (call.phase != CallPhase.HUNG_UP) _events.tryEmit(event)
     }
 
-    private fun onMutedSpeech(pending: PendingStart, level: Float) {
+    private fun onMutedSpeech(call: Call, level: Float) {
         // Only for the call that is live, and only while it is muted: a report
         // that was on its way when the user unmuted or hung up says nothing.
-        if (pending.cancelled || sessionStart !== pending || liveSession == null || !_micMuted.value) return
+        if (call.phase != CallPhase.LIVE || !call.micMuted) return
         _events.tryEmit(ConversationEvent.MutedSpeech(level))
     }
 
@@ -449,22 +510,58 @@ public class Conversation internal constructor(
         serviceRunning = environment.startCallService(notification)
     }
 
-    /** Releases the audio route, the call's audio and the call service, if [owner]'s call still holds them. */
-    private fun releasePlatform(owner: PendingStart) {
-        if (platformOwner === owner) {
+    /** Stops showing [call]'s audio: its levels, its frames, its muted speech. Its room may still be on its way out. */
+    private fun detachAudio(call: Call) {
+        if (platformOwner !== call) return
+        callAudio.value?.setMutedSpeechListener(null)
+        callAudio.value = null
+        feedFrameListeners()
+    }
+
+    /**
+     * [call] has let go of its room. Releases what it still holds of the
+     * phone, and the call slot unless the next call is on its way.
+     */
+    private fun letGo(call: Call, failure: Throwable? = null) {
+        detachAudio(call)
+        if (platformOwner === call) {
             platformOwner = null
             router = null
-            callAudio.value?.setMutedSpeechListener(null)
-            callAudio.value = null
-            feedFrameListeners()
             if (serviceRunning) {
                 serviceRunning = false
                 environment.stopCallService()
             }
         }
-        // The slot stays claimed while a newer start of this conversation is on its way.
-        val newer = starting?.takeIf { it !== owner }
-        if (newer == null && liveSession == null) CallSlot.release(this)
+        if (activeCall == null) CallSlot.release(this)
+        if (failure == null) call.released.complete(Unit) else call.released.completeExceptionally(failure)
+    }
+
+    /** Ends [call] for the conversation at once. It lets go of the room and the phone in the background. */
+    private fun hangUp(call: Call) {
+        val wasLive = call.phase == CallPhase.LIVE
+        call.phase = CallPhase.HUNG_UP
+        detachAudio(call)
+        if (!wasLive) {
+            showEnded(null)
+            // Stops the session request or the connect where it is, before the
+            // microphone is captured. The start lets go of what it holds as it stops.
+            call.job?.cancel()
+            return
+        }
+        showEnded(EndReason.USER_HANGUP)
+        // What the session reports as it ends, reported now: from here on nothing of it is shown.
+        _events.tryEmit(ConversationEvent.StatusChange(ConversationStatus.ENDED))
+        _events.tryEmit(ConversationEvent.Disconnect(EndReason.USER_HANGUP))
+        val hungUp = checkNotNull(call.session)
+        scope.launch {
+            val failure = try {
+                hungUp.end()
+                null
+            } catch (error: Throwable) {
+                error
+            }
+            letGo(call, failure)
+        }
     }
 
     /**
@@ -472,32 +569,28 @@ public class Conversation internal constructor(
      * that start is stopped where it is, fails with
      * [ConversationStartCancelledException], and its session, if one was
      * created, is closed. Does nothing when there is no call.
+     *
+     * The call shows as ended at once: [status] is `ENDED`, with [endReason]
+     * `USER_HANGUP` for a call that had connected, and nothing more is sent
+     * to it. This returns once the call has let go of the room and the phone.
+     * [startSession] does not have to wait for that.
      */
     public suspend fun endSession(): Unit = withContext(dispatcher) {
-        val pending = starting
-        val current = liveSession
-        // The call being hung up. Read now: by the time the hangup is through,
-        // a new call may have started, and its service is not this one's to stop.
-        val owner = sessionStart
-        if (pending != null) {
-            pending.cancelled = true
-            showEnded(null)
-            // Stops the session request or the connect where it is, before the
-            // microphone is captured. The start releases what it already holds.
-            pending.job?.cancel()
-        }
-        try {
-            current?.end()
-        } finally {
-            // The cancelled start releases what it holds as it finishes; its failure is its caller's to see.
-            pending?.result?.join()
-            owner?.let(::releasePlatform)
-        }
+        val call = activeCall?.also(::hangUp)
+            // Hung up already and still letting go: this waits for it too.
+            ?: latestCall?.takeIf { it.phase == CallPhase.HUNG_UP && !it.released.isCompleted }
+            ?: return@withContext
+        call.released.await()
     }
 
-    /** After a start without the microphone, the first unmute captures it. Does nothing when there is no call. */
+    /**
+     * Mutes or unmutes the microphone. After a start without the microphone,
+     * the first unmute captures it. While a call is starting, this takes effect
+     * before the microphone is captured: a call muted then captures nothing
+     * until it is unmuted. Does nothing when there is no call.
+     */
     public suspend fun setMicMuted(muted: Boolean): Unit = withContext(dispatcher) {
-        val current = liveSession ?: return@withContext
+        val call = activeCall ?: return@withContext
         if (!muted) {
             if (!environment.hasMicrophonePermission()) {
                 throw FishAgentException(
@@ -507,24 +600,36 @@ public class Conversation internal constructor(
                 )
             }
             // A call started without the microphone runs no service; it needs one from here on.
-            if (platformOwner === sessionStart) startCallService()
+            if (platformOwner === call) startCallService()
         }
-        current.setMicMuted(muted)
-        _micMuted.value = muted
-        feedFrameListeners()
+        // Before the session exists, the call keeps it, and the session is created with it.
+        call.session?.setMicMuted(muted)
+        call.micMuted = muted
+        // Unless the call was hung up meanwhile: the flows are the next call's by now.
+        if (call === activeCall) {
+            _micMuted.value = muted
+            feedFrameListeners()
+        }
     }
 
-    /** Sends a typed message. The agent answers in text only unless [audio] is true. Does nothing when there is no call. */
+    /**
+     * Sends a typed message. The agent answers in text only unless [audio] is
+     * true. A message sent while the call is starting is held until the agent
+     * is ready. Does nothing when there is no call.
+     */
     public fun sendUserMessage(text: String, audio: Boolean = false) {
-        scope.launch { liveSession?.sendUserMessage(text, audio) }
+        scope.launch { activeCall?.onSession { it.sendUserMessage(text, audio) } }
     }
 
-    /** Tells the agent the user is active (typing, for one), so silence is not taken for idleness. */
+    /**
+     * Tells the agent the user is active (typing, for one), so silence is not
+     * taken for idleness. Does nothing until the call has connected.
+     */
     public fun sendUserActivity() {
         scope.launch { liveSession?.sendUserActivity() }
     }
 
-    /** Stops the agent's current reply. */
+    /** Stops the agent's current reply. Does nothing until the call has connected. */
     public fun interrupt() {
         scope.launch { liveSession?.interrupt() }
     }
@@ -604,20 +709,11 @@ public class Conversation internal constructor(
         microphoneFrames.follow(audio.takeUnless { _micMuted.value })
     }
 
-    /** Applies a change of tools to the call that is live or still starting. Later calls read the conversation's own state. */
-    private fun changeTools(change: (AgentSession) -> Unit) {
-        val live = liveSession
-        if (live != null) return change(live)
-        val pending = starting ?: return
-        val created = pending.session
-        if (created != null) change(created) else pending.toolChanges.add(change)
-    }
-
     /** Registers a client tool for the current call, also one that is still starting, and every later one. */
     public fun registerClientTool(name: String, handler: ClientToolHandler) {
         scope.launch {
             tools[name] = handler
-            changeTools { it.registerClientTool(name, handler) }
+            activeCall?.onSession { it.registerClientTool(name, handler) }
         }
     }
 
@@ -631,7 +727,7 @@ public class Conversation internal constructor(
     public fun unregisterClientTool(name: String) {
         scope.launch {
             tools.remove(name)
-            changeTools { it.unregisterClientTool(name) }
+            activeCall?.onSession { it.unregisterClientTool(name) }
         }
     }
 
@@ -644,7 +740,7 @@ public class Conversation internal constructor(
     public fun registerFallbackClientTool(handler: ClientToolHandler?) {
         scope.launch {
             fallbackTool = handler
-            changeTools { it.setFallbackClientTool(handler) }
+            activeCall?.onSession { it.setFallbackClientTool(handler) }
         }
     }
 
