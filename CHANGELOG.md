@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
+
+A call's audio is now something an app can use: its levels, its PCM frames, the agent's volume, a notice when the user speaks into a muted microphone, and a choice of echo canceller. Client tools gain a fallback and can be removed. The API only adds to 1.0.0, so an app built against 1.0.0 needs no change to build and run with this release. One behaviour is different, listed below as **Changed**.
 
 - **The call's audio as PCM.** `Conversation.setAgentAudioFrameListener` and `setMicrophoneAudioFrameListener` hand each side of a call's audio to an `AudioFrameListener` as `AudioFrame`s of 16-bit PCM, to record, draw or analyse it. The listener runs on an audio thread and a frame is valid only during the callback.
 - **Speech into a muted microphone.** With `ConversationOptions { mutedSpeechDetection = true }`, `events` carries `ConversationEvent.MutedSpeech` when the user talks while muted, at most once every 3 seconds, so that an app can say "you are muted". Off by default. With it on, a muted call sends silence from a microphone that stays on, where it otherwise mutes the microphone's track.
@@ -10,6 +12,7 @@
 - **The agent's voice level.** `Conversation.outputLevel` is a `StateFlow<Float>` from 0 to 1 that follows how loud the agent's voice is, for a waveform or an orb. It is measured on the phone from the call's audio, and only while the flow is collected.
 - **A fallback client tool.** `SessionOptions { fallbackClientTool = … }` and `Conversation.setFallbackClientTool(handler)` set one tool that answers every call to a tool with no handler of its own. The tool's name is in `ClientToolContext.toolName`. Without a fallback, such a call fails as before.
 - **`Conversation.unregisterClientTool(name)`** removes a tool, for the current call and every later one.
+- **Changed:** `endSession` shows the call as ended as soon as it is called: `status` becomes `ENDED` with `endReason` `USER_HANGUP`, and `StatusChange` and `Disconnect` are emitted then. It still returns once the call has left the room. Until now `status` stayed `CONNECTED` until the room was left, which takes up to 2 seconds while the connection is being restored.
 - **Fixed:** a tool registered with `registerClientTool` while a call was still starting was not used in that call.
 - **Fixed:** a tool registered with `registerClientTool` under the name of a tool in the conversation's default options replaced it only in the call in progress. The default came back with the next call.
 - **Fixed:** hanging up on a start that was still waiting for an earlier start to let go kept the app's call slot taken: every later `startSession`, in any `Conversation`, failed with `IllegalStateException` until the process ended.
@@ -24,7 +27,6 @@
 - **Fixed:** a message sent with `sendUserMessage` while a call was starting was dropped. It is now held until the agent is ready, like one sent once the call has connected.
 - **Fixed:** `startSession` while a call was being hung up returned that call's ID, and the call then ended. It now starts the next call, which waits for the call before to leave the room.
 - **Fixed:** what was asked of a call while it was being hung up still reached it. A message or an interrupt was sent after the goodbye, and a client tool the agent called then ran and sent its result. Nothing more is sent to a call being hung up, and no client tool runs.
-- **Changed:** `endSession` shows the call as ended as soon as it is called: `status` becomes `ENDED` with `endReason` `USER_HANGUP`, and `StatusChange` and `Disconnect` are emitted then. It still returns once the call has left the room. Until now `status` stayed `CONNECTED` until the room was left, which takes up to 2 seconds while the connection is being restored.
 - **Fixed:** a failure in work the SDK runs in the background could crash the app. It is logged instead.
 
 ## 1.0.0
