@@ -134,6 +134,9 @@ internal class AgentSession private constructor(
     /** The agent participant is in the room (any state seen), ready or not. */
     private var agentJoined = false
     private val pendingMessages = ArrayList<JsonObject>()
+
+    /** The agent's last `lk.agent.state`. */
+    private var agentState: String? = null
     private var joinTimer: Job? = null
     private var readyFallbackTimer: Job? = null
 
@@ -483,10 +486,19 @@ internal class AgentSession private constructor(
         override fun onAgentReady() = handleAgentPresent()
 
         // "listening" is the default mode; the agent's state supplies the
-        // thinking edge; speaking follows the transcript segments.
+        // thinking edge; speaking follows the transcript segments. The
+        // speaking and listening states run ahead of the audio, so they
+        // change nothing, with one exception: an agent that goes from
+        // thinking straight back to listening has dropped the turn, and no
+        // reply will be spoken to end the thinking.
         override fun onAgentState(state: String) {
             handleAgentJoined()
-            if (state == "thinking") setMode(AgentMode.THINKING)
+            val previous = agentState
+            agentState = state
+            when {
+                state == "thinking" -> setMode(AgentMode.THINKING)
+                state == "listening" && previous == "thinking" && mode == AgentMode.THINKING -> setMode(AgentMode.LISTENING)
+            }
         }
 
         override fun onTranscription(update: TranscriptionSegmentUpdate) = handleTranscription(update)
