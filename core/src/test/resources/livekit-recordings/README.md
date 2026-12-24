@@ -51,9 +51,9 @@ These are the places where Android differs from the browser SDK that `packages/c
 11. **The agent publishes two audio tracks.** Speech has source `MICROPHONE`. The second has source `UNKNOWN`. Only the first counts as the agent's voice.
 12. **Agent text arrives as deltas** (append them). A typed reply (`audio: false`) arrives as many small chunks within a few milliseconds.
 
-## For the runtime team
+## What the server does
 
-Two things seen here are on the server side:
+Two things seen here are the server's doing, not LiveKit's or the client's:
 
 - An end forced through the backend API is announced as `session.ended` with reason `user_hangup` (`server-end.jsonl`).
 - After the 40 s outage the agent hung up for silence and the room was deleted, but no `session.ended` reached the client (`network-off-40s.jsonl`). The same hang-up without an outage does announce `agent_hangup` (`agent-hangup.jsonl`). The client then falls back to `agent_hangup` from `ROOM_DELETED`, which happens to be right here.
