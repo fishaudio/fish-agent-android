@@ -12,6 +12,10 @@
 - **`Conversation.unregisterClientTool(name)`** removes a tool, for the current call and every later one.
 - **Fixed:** a tool registered with `registerClientTool` while a call was still starting was not used in that call.
 - **Fixed:** a tool registered with `registerClientTool` under the name of a tool in the conversation's default options replaced it only in the call in progress. The default came back with the next call.
+- **Fixed:** hanging up on a start that was still waiting for an earlier start to let go kept the app's call slot taken: every later `startSession`, in any `Conversation`, failed with `IllegalStateException` until the process ended.
+- **Fixed:** a `startSession` block that threw kept the call slot taken. `close()` now always gives the slot up, also when its hangup fails.
+- **Fixed:** `mode` and `isSpeaking` kept the agent's last state after a call ended. They go back to `LISTENING`, with a `ModeChange` event, when a call ends or a start fails.
+- **Fixed:** `endReason` was set just after `status` became `ENDED`, so a collector of `status` could read `null`. It is now set first.
 
 ## 1.0.0
 
