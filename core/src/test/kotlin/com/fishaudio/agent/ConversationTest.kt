@@ -18,16 +18,20 @@ import com.fishaudio.agent.internal.validToken
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -46,9 +50,12 @@ internal class FakeEnvironment(
     testScope: TestScope,
     http: FakeHttp = FakeHttp(),
     private val plugin: FakeTransportPlugin = FakeTransportPlugin(),
+    /** Where the conversation works, when not where the test runs. */
+    dispatcher: CoroutineDispatcher? = null,
 ) : ConversationEnvironment {
     override val scope: CoroutineScope =
-        testScope.backgroundScope + SupervisorJob(testScope.backgroundScope.coroutineContext.job)
+        testScope.backgroundScope + SupervisorJob(testScope.backgroundScope.coroutineContext.job) +
+            (dispatcher ?: EmptyCoroutineContext)
     override val transportRegistry = TransportRegistry(listOf(plugin))
     override val tokens = resolver(http, transportRegistry)
 
@@ -542,6 +549,216 @@ class ConversationTest {
             listOf(ChatMessage("user-typed_1", MessageRole.USER, "where is my order?", true)),
             conversation.messages.value,
         )
+    }
+
+    // ---- while a call starts, and while it is hung up ----
+
+    @Test
+    fun `messages typed while the call starts are sent once the agent is ready`() = runTest {
+        val http = FakeHttp().apply { gate = CompletableDeferred() }
+        val environment = FakeEnvironment(this, http)
+        val (conversation, _) = conversation(environment)
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async { conversation.startSession(SessionAuth.AgentId("agent-1")) }
+        runCurrent()
+        conversation.sendUserMessage("are you there?")
+        runCurrent()
+        http.gate!!.complete(Unit)
+        runCurrent()
+        conversation.sendUserMessage("hello?")
+        // Nothing to act on yet: no reply to stop, no silence to explain.
+        conversation.interrupt()
+        conversation.sendUserActivity()
+        runCurrent()
+        assertEquals("shown while connecting", listOf("are you there?", "hello?"), conversation.messages.value.map { it.text })
+
+        environment.transport.connectGate!!.complete(Unit)
+        start.await()
+        assertEquals("held until the agent is ready", emptyList<JsonObject>(), environment.transport.sent)
+        agentReady(environment.transport)
+        assertEquals(listOf("are you there?", "hello?"), environment.transport.sent.map { it.string("text") })
+    }
+
+    @Test
+    fun `a call muted before its session exists connects without the microphone`() = runTest {
+        val http = FakeHttp().apply { gate = CompletableDeferred() }
+        val environment = FakeEnvironment(this, http)
+        val (conversation, _) = conversation(environment)
+        val start = async { conversation.startSession(SessionAuth.AgentId("agent-1")) }
+        runCurrent()
+        conversation.setMicMuted(true)
+        assertTrue("shown at once", conversation.micMuted.value)
+
+        http.gate!!.complete(Unit)
+        start.await()
+        assertFalse(environment.transport.connectOptions!!.microphone)
+        assertTrue(conversation.micMuted.value)
+        conversation.setMicMuted(false)
+        assertTrue(environment.transport.micEnabled)
+    }
+
+    @Test
+    fun `a call muted while it connects tells its transport before the call is live`() = runTest {
+        val (conversation, environment) = conversation()
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async { conversation.startSession(auth) }
+        runCurrent()
+        conversation.setMicMuted(true)
+        assertTrue(conversation.micMuted.value)
+        assertFalse(environment.transport.micEnabled)
+
+        environment.transport.connectGate!!.complete(Unit)
+        start.await()
+        assertTrue(conversation.micMuted.value)
+        assertFalse(environment.transport.micEnabled)
+    }
+
+    @Test
+    fun `a call started without the microphone and unmuted while it starts captures it`() = runTest {
+        val http = FakeHttp().apply { gate = CompletableDeferred() }
+        val environment = FakeEnvironment(this, http)
+        val (conversation, _) = conversation(environment, defaults = SessionOptions { microphone = false })
+        val start = async { conversation.startSession(SessionAuth.AgentId("agent-1")) }
+        runCurrent()
+        conversation.setMicMuted(false)
+        assertTrue("it needs the service from here on", environment.serviceRunning)
+
+        http.gate!!.complete(Unit)
+        start.await()
+        assertTrue(environment.transport.connectOptions!!.microphone)
+        assertFalse(conversation.micMuted.value)
+    }
+
+    @Test
+    fun `a call shows as ended as soon as it is hung up`() = runTest {
+        val (conversation, environment) = conversation()
+        val seen = ArrayList<ConversationEvent>()
+        backgroundScope.launch { conversation.events.collect { seen.add(it) } }
+        conversation.startSession(auth)
+        // Leaving the room takes a while.
+        environment.transport.disconnectGate = CompletableDeferred()
+        val hangup = async { conversation.endSession() }
+        runCurrent()
+        assertFalse(hangup.isCompleted)
+        assertEquals(ConversationStatus.ENDED, conversation.status.value)
+        assertEquals(EndReason.USER_HANGUP, conversation.endReason.value)
+        assertTrue("the service runs until the room is left", environment.serviceRunning)
+        val (other, _) = conversation()
+        assertTrue("and the call slot stays held", failure { other.startSession(auth) } is IllegalStateException)
+
+        environment.transport.disconnectGate!!.complete(Unit)
+        hangup.await()
+        assertFalse(environment.serviceRunning)
+        assertEquals(
+            "the end is reported once",
+            listOf(
+                ConversationEvent.StatusChange(ConversationStatus.ENDED),
+                ConversationEvent.Disconnect(EndReason.USER_HANGUP),
+            ),
+            seen.filter { it == ConversationEvent.StatusChange(ConversationStatus.ENDED) || it is ConversationEvent.Disconnect },
+        )
+    }
+
+    @Test
+    fun `nothing is sent to a call that is being hung up`() = runTest {
+        val (conversation, environment) = conversation()
+        conversation.startSession(auth)
+        agentReady(environment.transport)
+        conversation.setMicMuted(true)
+        environment.transport.disconnectGate = CompletableDeferred()
+        launch { conversation.endSession() }
+        runCurrent()
+
+        conversation.sendUserMessage("one more thing")
+        conversation.interrupt()
+        conversation.setMicMuted(false)
+        runCurrent()
+        assertEquals(listOf("user.hangup"), environment.transport.sent.map { it.string("type") })
+        assertFalse("the microphone stays muted", environment.transport.micEnabled)
+        environment.transport.disconnectGate!!.complete(Unit)
+    }
+
+    /**
+     * The conversation as an app has it, on the main thread with
+     * `Dispatchers.Main.immediate`. What it is asked runs there and then,
+     * and a connect returns from the main looper. So the app's collectors
+     * run inside the conversation's own work, and [onceConnected] runs its
+     * block the moment the call shows as connected.
+     */
+    private inner class OnTheMainThread(testScope: TestScope) {
+        private val main = UnconfinedTestDispatcher(testScope.testScheduler)
+        val environment = FakeEnvironment(testScope, dispatcher = main).apply { nextTransport.connectMillis = 100 }
+        val conversation = Conversation(SessionOptions(), ConversationOptions(), environment)
+
+        fun TestScope.onceConnected(block: suspend () -> Unit) {
+            backgroundScope.launch(main) {
+                conversation.status.first { it == ConversationStatus.CONNECTED }
+                block()
+            }
+        }
+    }
+
+    @Test
+    fun `a call that shows as connected can be talked to there and then`() = runTest {
+        with(OnTheMainThread(this)) {
+            onceConnected {
+                conversation.interrupt()
+                conversation.sendUserActivity()
+            }
+            conversation.startSession(auth)
+            runCurrent()
+            assertEquals(listOf("user.interrupt", "user.activity"), environment.transport.sent.map { it.string("type") })
+        }
+    }
+
+    @Test
+    fun `a call hung up as soon as it shows as connected ends like any connected call`() = runTest {
+        with(OnTheMainThread(this)) {
+            val seen = ArrayList<ConversationEvent>()
+            backgroundScope.launch { conversation.events.collect { seen.add(it) } }
+            var disconnectsOnceEnded = -1
+            onceConnected {
+                conversation.endSession()
+                disconnectsOnceEnded = environment.transport.disconnectCalls
+            }
+            conversation.startSession(auth)
+            runCurrent()
+
+            assertEquals(EndReason.USER_HANGUP, conversation.endReason.value)
+            assertEquals(listOf("user.hangup"), environment.transport.sent.map { it.string("type") })
+            assertEquals("endSession returns once the room is left", 1, disconnectsOnceEnded)
+            assertFalse(environment.serviceRunning)
+            assertEquals(
+                "the end is the last thing emitted, and once",
+                listOf(
+                    ConversationEvent.StatusChange(ConversationStatus.ENDED),
+                    ConversationEvent.Disconnect(EndReason.USER_HANGUP),
+                ),
+                seen,
+            )
+        }
+    }
+
+    @Test
+    fun `calling while the last call is hung up starts a new call once the last has left the room`() = runTest {
+        val (conversation, environment) = conversation()
+        conversation.startSession(auth)
+        val first = environment.transport
+        first.disconnectGate = CompletableDeferred()
+        launch { conversation.endSession() }
+        runCurrent()
+
+        val next = async { conversation.startSession(auth) }
+        runCurrent()
+        assertEquals(ConversationStatus.CONNECTING, conversation.status.value)
+        assertEquals("the new call waits for the room to be left", 1, environment.transports.size)
+
+        first.disconnectGate!!.complete(Unit)
+        next.await()
+        assertEquals(2, environment.transports.size)
+        assertEquals(ConversationStatus.CONNECTED, conversation.status.value)
+        assertNull(conversation.endReason.value)
+        assertTrue("the new call holds the service", environment.serviceRunning)
     }
 
     // ---- transports ----

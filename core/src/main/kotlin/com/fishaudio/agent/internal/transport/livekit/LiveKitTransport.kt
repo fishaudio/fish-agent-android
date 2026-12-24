@@ -22,6 +22,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
@@ -58,6 +60,19 @@ internal class LiveKitTransport(
      */
     private val muteBySilence: Boolean = false,
 ) : Transport, RoomListener {
+    /** Whether connect is to capture the microphone: as it was asked, then as each setMicEnabled made while connecting asks. */
+    private var microphoneWanted = false
+
+    /** connect has got to the microphone. From here on each change is made in the room. */
+    private var joined = false
+
+    /**
+     * One change of the microphone at a time, each with its own value, in
+     * the order they were asked for: the one asked for last is the one that
+     * stays, and one that was given up changes nothing.
+     */
+    private val microphoneLock = Mutex()
+
     /** The microphone has been captured and published in this call. It stays published until the call ends. */
     private var microphonePublished = false
 
@@ -65,6 +80,10 @@ internal class LiveKitTransport(
     private var mutedByRoom = false
 
     private var callbacks: TransportCallbacks? = null
+
+    /** In the room it was sent to: not before connect, and not once disconnect has begun or the room has dropped. */
+    private val inRoom: Boolean
+        get() = callbacks != null && room.state != RoomState.DISCONNECTED
 
     /** Completed when the room first reports CONNECTED; fails if it disconnects before that. */
     private var connected: CompletableDeferred<Unit>? = null
@@ -91,6 +110,7 @@ internal class LiveKitTransport(
             throw FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "The session token has no LiveKit URL or join token")
         }
         callbacks = options.callbacks
+        microphoneWanted = options.microphone
         room.listener = this
         val reached = CompletableDeferred<Unit>()
         connected = reached
@@ -128,10 +148,10 @@ internal class LiveKitTransport(
         // The agent's attributes are sticky: an agent that joined before us
         // fires no change event, so read the current values once.
         replayAgentAttributes()
-        if (options.microphone) {
-            room.setMicrophoneEnabled(true)
-            microphonePublished = true
-        }
+        joined = true
+        // Only if it is still wanted now: a call muted while it connected
+        // captures nothing until it is unmuted.
+        updateMicrophone(microphoneWanted)
     }
 
     override suspend fun disconnect() {
@@ -144,18 +164,13 @@ internal class LiveKitTransport(
     }
 
     override suspend fun setMicEnabled(enabled: Boolean) {
-        if (muteBySilence && microphonePublished && !mutedByRoom && room.setMicrophoneSilenced(!enabled)) return
-        // Without the processor, and before the microphone is published (a
-        // call started without it captures nothing until the first unmute),
-        // the room's own mute. Also when the room could not silence the
-        // microphone: muted must never mean that audio is still sent.
-        room.setMicrophoneEnabled(enabled)
-        mutedByRoom = !enabled
-        if (enabled) microphonePublished = true
+        if (joined) return updateMicrophone(enabled)
+        // connect makes it once it gets to the microphone.
+        microphoneWanted = enabled
     }
 
     override suspend fun sendClientEvent(message: JsonObject) {
-        if (callbacks == null || room.state == RoomState.DISCONNECTED) {
+        if (!inRoom) {
             throw FishAgentException(FishAgentErrorCode.CONNECTION_FAILED, "Session is not connected")
         }
         room.publishData(JsonValues.encode(message).toByteArray(Charsets.UTF_8), Protocol.CLIENT_EVENT_TOPIC)
@@ -283,6 +298,27 @@ internal class LiveKitTransport(
     }
 
     // ---- internals ----
+
+    private suspend fun updateMicrophone(enabled: Boolean) {
+        microphoneLock.withLock {
+            // The room was left while this waited, a failed connect too: there is no microphone to change.
+            if (!inRoom) return
+            if (!microphonePublished) {
+                // A microphone that was never wanted on is not captured at all.
+                if (enabled) {
+                    room.setMicrophoneEnabled(true)
+                    microphonePublished = true
+                }
+                return
+            }
+            if (muteBySilence && !mutedByRoom && room.setMicrophoneSilenced(!enabled)) return
+            // Without the processor, the room's own mute. Also when the room
+            // could not silence the microphone: muted must never mean that
+            // audio is still sent.
+            room.setMicrophoneEnabled(enabled)
+            mutedByRoom = !enabled
+        }
+    }
 
     private fun report(state: TransportConnectionState, reason: String? = null) {
         if (ended) return

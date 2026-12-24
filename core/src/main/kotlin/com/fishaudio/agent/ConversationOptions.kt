@@ -42,6 +42,9 @@ public class ConversationOptions internal constructor(builder: Builder) {
      * captured and sent, and the SDK replaces its audio with silence: nothing
      * the user says leaves the phone, and the agent receives silence instead
      * of a muted microphone. With it off, mute is the transport's own.
+     *
+     * A microphone that has not been captured yet, in a call started without
+     * it or muted before it connected, is not listened to until it is first unmuted.
      */
     public val mutedSpeechDetection: Boolean = builder.mutedSpeechDetection
 

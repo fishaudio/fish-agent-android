@@ -20,10 +20,12 @@ import com.fishaudio.agent.internal.util.number
 import com.fishaudio.agent.internal.util.string
 import com.fishaudio.agent.internal.validToken
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -81,7 +83,11 @@ internal class FakeRoomAdapter : RoomAdapter {
         commands.add("data $topic ${String(payload, Charsets.UTF_8)}")
     }
 
+    /** When set, `setMicrophoneEnabled` waits for it before it is done: publishing takes a while. */
+    var micGate: CompletableDeferred<Unit>? = null
+
     override suspend fun setMicrophoneEnabled(enabled: Boolean) {
+        micGate?.await()
         micError?.let { throw it }
         commands.add("mic $enabled")
     }
@@ -120,13 +126,19 @@ internal class StackHarness(private val scope: TestScope, muteBySilence: Boolean
     private var starting: Deferred<AgentSession>? = null
 
     /** Begins a start. It finishes once the room reports CONNECTED; see [connected]. */
-    fun beginStart(options: SessionOptions = SessionOptions()) {
+    fun beginStart(options: SessionOptions = SessionOptions(), onCreated: suspend (AgentSession) -> Unit = {}) {
         // A job of its own: a start that is expected to fail must not fail the test scope.
         starting = scope.async(SupervisorJob()) {
             AgentSession.start(
                 SessionAuth.Token(validToken()),
                 options,
-                SessionDependencies({ transport }, resolver(), scope.backgroundScope) { events.add(it) },
+                SessionDependencies(
+                    createTransport = { transport },
+                    tokens = resolver(),
+                    scope = scope.backgroundScope,
+                    onCreated = onCreated,
+                    onEvent = { events.add(it) },
+                ),
             )
         }
         scope.runCurrent()
@@ -140,12 +152,15 @@ internal class StackHarness(private val scope: TestScope, muteBySilence: Boolean
         scope.runCurrent()
     }
 
-    suspend fun start(options: SessionOptions = SessionOptions()) {
-        beginStart(options)
+    suspend fun start(options: SessionOptions = SessionOptions(), onCreated: suspend (AgentSession) -> Unit = {}) {
+        beginStart(options, onCreated)
         connected()
     }
 
     suspend fun startFailure(): Throwable? = runCatching { starting!!.await() }.exceptionOrNull()
+
+    /** Gives the start up where it is, as hanging up on it does. */
+    fun cancelStart() = starting!!.cancel()
 
     /** The agent joins, announces it is ready and its voice track is subscribed. */
     fun agentJoins() {
@@ -575,6 +590,85 @@ class LiveKitTransportTest {
         stack.room.micError = null
         stack.session.setMicMuted(false)
         assertEquals("the next unmute publishes it", listOf("mic true"), stack.room.microphoneCommands())
+    }
+
+    @Test
+    fun `a microphone muted before it is captured is not captured until it is unmuted`() = runTest {
+        // Muted as the session is created, before it connects.
+        val early = StackHarness(this)
+        early.start(onCreated = { it.setMicMuted(true) })
+        assertEquals(emptyList<String>(), early.room.microphoneCommands())
+        assertTrue(early.session.micMuted)
+
+        // Muted while the room is being joined.
+        val late = StackHarness(this)
+        lateinit var created: AgentSession
+        late.beginStart(onCreated = { created = it })
+        created.setMicMuted(true)
+        late.connected()
+        assertEquals(emptyList<String>(), late.room.microphoneCommands())
+
+        late.session.setMicMuted(false)
+        assertEquals("the first unmute captures it", listOf("mic true"), late.room.microphoneCommands())
+    }
+
+    @Test
+    fun `a mute asked for while the microphone is being published is made once it is`() = runTest {
+        val stack = StackHarness(this, muteBySilence = true)
+        stack.room.micGate = CompletableDeferred()
+        stack.beginStart()
+        stack.room.state = RoomState.CONNECTED
+        stack.room.listener!!.onConnected()
+        runCurrent()
+        val mute = async { stack.transport.setMicEnabled(false) }
+        runCurrent()
+        assertEquals("still publishing", emptyList<String>(), stack.room.microphoneCommands())
+
+        stack.room.micGate!!.complete(Unit)
+        mute.await()
+        assertEquals(listOf("mic true", "silence true"), stack.room.microphoneCommands())
+    }
+
+    @Test
+    fun `a microphone change given up while it waits changes nothing`() = runTest {
+        val stack = StackHarness(this)
+        stack.room.micGate = CompletableDeferred()
+        lateinit var session: AgentSession
+        stack.beginStart(onCreated = { session = it })
+        stack.room.state = RoomState.CONNECTED
+        stack.room.listener!!.onConnected()
+        runCurrent()
+        val mute = async { session.setMicMuted(true) }
+        val unmute = launch { session.setMicMuted(false) }
+        runCurrent()
+        // Whoever asked for the unmute went away: its screen was closed, say.
+        unmute.cancel()
+
+        stack.room.micGate!!.complete(Unit)
+        mute.await()
+        assertEquals(listOf("mic true", "mic false"), stack.room.microphoneCommands())
+        assertTrue(session.micMuted)
+    }
+
+    @Test
+    fun `a microphone change that waited while the start was hung up on leaves the microphone alone`() = runTest {
+        val stack = StackHarness(this)
+        stack.room.micGate = CompletableDeferred()
+        lateinit var session: AgentSession
+        stack.beginStart(onCreated = { session = it })
+        stack.room.state = RoomState.CONNECTED
+        stack.room.listener!!.onConnected()
+        runCurrent()
+        launch { session.setMicMuted(true) }
+        launch { session.setMicMuted(false) }
+        runCurrent()
+
+        stack.cancelStart()
+        runCurrent()
+        stack.room.micGate!!.complete(Unit)
+        runCurrent()
+        assertEquals("disconnect", stack.room.commands.last())
+        assertEquals(emptyList<String>(), stack.room.microphoneCommands())
     }
 
     @Test

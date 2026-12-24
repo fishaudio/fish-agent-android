@@ -738,6 +738,41 @@ class AgentSessionTest {
     }
 
     @Test
+    fun `a session being hung up runs no client tool and sends no tool result`() = runTest {
+        val harness = SessionHarness(this)
+        val ran = ArrayList<String>()
+        val reply = CompletableDeferred<Unit>()
+        val session = harness.start(
+            SessionOptions {
+                clientTools = mapOf(
+                    "slow" to ClientToolHandler { _, _ ->
+                        reply.await()
+                        "late"
+                    },
+                    "quick" to ClientToolHandler { _, _ ->
+                        ran.add("quick")
+                        "now"
+                    },
+                )
+            },
+        )
+        harness.transport.agent(toolCall("slow", callId = "call-slow"))
+        harness.settle()
+        // Leaving the room takes a while.
+        harness.transport.disconnectGate = CompletableDeferred()
+        val ending = async { session.end() }
+        harness.settle()
+
+        harness.transport.agent(toolCall("quick", callId = "call-quick"))
+        reply.complete(Unit)
+        harness.settle()
+        assertEquals(emptyList<String>(), ran)
+        assertEquals(emptyList<JsonObject>(), harness.toolResults())
+        harness.transport.disconnectGate!!.complete(Unit)
+        ending.await()
+    }
+
+    @Test
     fun `a tool call without a call id is dropped`() = runTest {
         val harness = SessionHarness(this)
         harness.start(SessionOptions { clientTools = mapOf("tool" to ClientToolHandler { _, _ -> "value" }) })
