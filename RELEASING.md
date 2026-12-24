@@ -19,7 +19,7 @@ Maven Central cannot take a release back. Fix forward with a new version.
 
 ## A release
 
-1. Set `VERSION_NAME` in `gradle.properties`, the version in the install snippets of `README.md` and `docs/android.md`, and add a section to `CHANGELOG.md`.
+1. Set `VERSION_NAME` in `gradle.properties`. Set the same version in `README.md` and `docs/android.md`: in the install snippets, and in the links to the docs at the release's tag. A test fails while one of them names another version. In `CHANGELOG.md`, move what is under *Unreleased* into a section for the version.
 2. Merge to `main`, then tag that commit with the plain version and push the tag:
 
    ```sh
