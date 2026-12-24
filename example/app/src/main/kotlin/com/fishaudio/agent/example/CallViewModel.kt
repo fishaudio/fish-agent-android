@@ -127,7 +127,7 @@ class CallViewModel(application: Application, launch: SavedStateHandle) : Androi
             } else {
                 conversation.unregisterClientTool(DEVICE_INFO)
             }
-            conversation.registerFallbackClientTool(if (settings[Settings.fallbackTool]) fallback else null)
+            conversation.setFallbackClientTool(if (settings[Settings.fallbackTool]) fallback else null)
         }
     }
 
