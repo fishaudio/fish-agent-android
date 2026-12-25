@@ -158,6 +158,16 @@ These are the checks of the tabs, the settings screen and the test builds. The s
 | The scripted calls against a production agent (text, the call service in the background and with the screen off, a network loss, the microphone, levels and audio frames, mute, muted-speech detection, the release build) still pass with the app as it is now | Pass, 14 of 14, on Android 16 |
 | A build with a key and an agent inside makes a call with no token backend running | Pass, on Android 16 |
 
+### On a Meizu 18X (Android 13), by hand on 2026-12-24
+
+A person held calls with the app and listened.
+
+| Check | Result |
+|---|---|
+| With the agent's volume turned down, the agent plays quieter | Pass |
+| Muted-speech detection notices a person talking into the muted microphone | Pass |
+| A call on the loudspeaker with the software echo canceller: the agent does not hear itself | Pass |
+
 ### Not checked yet
 
 - The tabs and the settings screen on a phone. Nobody has used them by hand; they were looked at in pictures from an emulator.
@@ -165,12 +175,10 @@ These are the checks of the tabs, the settings screen and the test builds. The s
 - A spoken reply to a typed message, and telling the agent that the user is typing. The screen calls the SDK for both; no call has been made with either.
 - A call that starts on another audio output, one with no call notification, and another client tool timeout.
 - The dialog that asks to allow notifications.
-- Audio was not listened to. The device Android reports for call audio was read instead.
-- The agent's volume. That the call is given the value is covered by unit tests; nobody has listened to a call at another volume.
+- The audio outputs were not listened to. The device Android reports for call audio was read instead.
 - The audio frame listeners on a phone: the microphone's format and rate there.
-- Muted-speech detection on a phone, with a person talking: the checks above used one synthesized sentence, and looked at the logged event, not at the notice on the screen.
+- Whether the system's microphone indicator stays on while a call is muted, with muted-speech detection on and off.
 - The level meters on the screen. The levels the app logs were checked in calls on the emulator; nobody has watched the bars.
-- A call with the software echo canceller. An emulator test creates and releases a room set up for it; nobody has listened to such a call.
 - A wired or Bluetooth headset. Bluetooth needs the app to hold `BLUETOOTH_CONNECT` on Android 12 and later.
 - An incoming phone call during a call: whether the microphone is released, whether the call resumes, and how it ends.
 - Moving between Wi-Fi and cellular. The phone used had no cellular service.
