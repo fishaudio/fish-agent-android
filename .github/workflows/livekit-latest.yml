@@ -1,20 +1,56 @@
 name: LiveKit latest
 
-# The SDK declares the LiveKit version it was tested with and lets an app move
-# to a newer 2.x. This builds and tests against the newest release every week,
-# so a LiveKit change that breaks the SDK shows up here before it shows up in
-# an app.
+# The SDK is compiled against one LiveKit and lets an app move to a newer 2.x.
+# Such an app runs the SDK's classes as they were compiled, with the newer
+# LiveKit beside them. Every week this does the same with the newest release:
+# it compiles the SDK as a release does, and runs its tests with that LiveKit
+# in place of the one it was compiled against. A LiveKit change that breaks
+# the SDK shows up here before it shows up in an app.
+#
+# Run it on any branch, and with any LiveKit, with
+#   gh workflow run livekit-latest.yml --ref <branch> -f livekit=<version>
 on:
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
+    inputs:
+      livekit:
+        description: The LiveKit the tests run with. Empty for the newest 2.x.
+        required: false
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  versions:
+    name: Choose the LiveKit
     runs-on: ubuntu-latest
+    outputs:
+      tested: ${{ steps.livekit.outputs.tested }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - id: livekit
+        env:
+          ASKED: ${{ inputs.livekit }}
+        run: |
+          compiled=$(grep -Po '^livekit = "\K[^"]+' gradle/libs.versions.toml)
+          tested=${ASKED:-$(curl -fsSL https://repo1.maven.org/maven2/io/livekit/livekit-android/maven-metadata.xml \
+            | grep -o '<version>2\.[0-9]*\.[0-9]*</version>' | sed 's/<[^>]*>//g' | sort -V | tail -1)}
+          test -n "$compiled"
+          echo "$tested" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo "not a LiveKit version: '$tested'"; exit 1; }
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+          echo "The SDK is compiled against LiveKit **$compiled**. The tests of this run have LiveKit **$tested**." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The tests on the JVM. One of them reads the SDK's class files and looks up
+  # every LiveKit and WebRTC class, field and method they use in the LiveKit
+  # on the classpath (LiveKitLinkageTest).
+  jvm:
+    name: JVM tests
+    needs: versions
+    runs-on: ubuntu-latest
+    env:
+      LIVEKIT: ${{ needs.versions.outputs.tested }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -25,13 +61,63 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
-      - name: Find the newest LiveKit 2.x
-        id: livekit
-        run: |
-          version=$(curl -fsSL https://repo1.maven.org/maven2/io/livekit/livekit-android/maven-metadata.xml \
-            | grep -o '<version>2\.[0-9]*\.[0-9]*</version>' | sed 's/<[^>]*>//g' | sort -V | tail -1)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Newest livekit-android: $version"
+      - name: Run the tests with that LiveKit
+        run: ./gradlew :core:testDebugUnitTest -PlivekitRuntimeVersion="$LIVEKIT"
 
-      - name: Test and build with it
-        run: ./gradlew :core:testDebugUnitTest :core:assembleRelease -PlivekitVersion=${{ steps.livekit.outputs.version }}
+      - name: Name what failed
+        if: ${{ failure() }}
+        run: |
+          echo "### With LiveKit $LIVEKIT, on the JVM" >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/failed-tests.py core/build/test-results | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The tests on an emulator, which make a real LiveKit room.
+  device:
+    name: Device tests (API 36)
+    needs: versions
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    env:
+      LIVEKIT: ${{ needs.versions.outputs.tested }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Build the tests with that LiveKit
+        run: ./gradlew :core:assembleDebugAndroidTest -PlivekitRuntimeVersion="$LIVEKIT"
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the tests on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: ./gradlew :core:connectedDebugAndroidTest -PlivekitRuntimeVersion="$LIVEKIT"
+
+      - name: Name what failed
+        if: ${{ failure() }}
+        run: |
+          echo "### With LiveKit $LIVEKIT, on a device" >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/failed-tests.py core/build/outputs/androidTest-results | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: device-tests-livekit-${{ needs.versions.outputs.tested }}
+          path: |
+            core/build/reports/androidTests
+            core/build/outputs/androidTest-results
+          retention-days: 14
