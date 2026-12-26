@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- **Changed, on Android 12 and later:** the SDK sets up the phone's audio for a call itself, where LiveKit's audio handling did it before. It puts the phone in communication mode, asks for audio focus and sends call audio to its route with Android's communication-device API, and it puts the phone back when the call ends. `AUTO`, `SPEAKER` and `EARPIECE` choose the same routes as before. Nothing changes on Android 7 to 11.
-- **Fixed, on Android 12 and later:** `setAudioOutput(AudioOutputRoute.AUTO)` during a call kept the call on the route it found at that moment, so a headset connected afterwards was not used. `AUTO` now follows headsets whenever it was chosen.
+- **Changed:** the SDK sets up the phone's audio for a call itself, where LiveKit's audio handling did it before. It puts the phone in communication mode, asks for audio focus and sends call audio to its route, and it puts the phone back when the call ends. On Android 12 and later it names the device with Android's communication-device API. On Android 7 to 11 it uses the speakerphone switch and a Bluetooth voice link. `AUTO`, `SPEAKER` and `EARPIECE` choose the same routes as before, with these differences on Android 7 to 11:
+  - A Bluetooth headset is found in Android's list of audio devices, which asks for no Bluetooth permission. Before, it was found through Android's Bluetooth API, and an app without the permission that API asked for never played a call on one.
+  - A USB headset counts as a wired headset.
+  - A Bluetooth headset whose voice link is not up after 5 seconds is passed over and the call plays on the next route. The headset is tried again once it is connected anew, or when the app asks for another route.
+- **Fixed:** `setAudioOutput(AudioOutputRoute.AUTO)` during a call kept the call on the route it found at that moment, so a headset connected afterwards was not used. `AUTO` now follows headsets whenever it was chosen.
 
 ## 1.1.0
 

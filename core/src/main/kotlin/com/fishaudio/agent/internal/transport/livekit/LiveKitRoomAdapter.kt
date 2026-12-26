@@ -4,19 +4,15 @@ import android.content.Context
 import android.media.AudioFormat
 import com.fishaudio.agent.FishAgentErrorCode
 import com.fishaudio.agent.FishAgentException
-import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.audio.CaptureProcessor
 import com.fishaudio.agent.internal.protocol.Protocol
-import com.fishaudio.agent.internal.transport.AudioRouter
 import com.fishaudio.agent.internal.transport.CallAudio
 import com.fishaudio.agent.internal.transport.PcmListener
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
-import com.twilio.audioswitch.AudioDevice
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.audio.AudioBufferCallback
-import io.livekit.android.audio.AudioSwitchHandler
 import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
@@ -51,13 +47,7 @@ internal class LiveKitRoomAdapter(
     scope: CoroutineScope,
     /** What this call changes in the audio device. It is built with the room and lives as long. */
     audioDevice: AudioDeviceSetup,
-    /**
-     * Whether LiveKit sets the phone's audio mode, asks for audio focus and
-     * routes call audio, as it does by itself. Without it LiveKit touches none
-     * of them, and [route] does nothing: the SDK's audio session has them.
-     */
-    handlesPhoneAudio: Boolean,
-) : RoomAdapter, AudioRouter, CallAudio {
+) : RoomAdapter, CallAudio {
     private val work: CoroutineScope = scope + SupervisorJob(scope.coroutineContext.job)
 
     private val room: Room = LiveKit.create(
@@ -66,8 +56,9 @@ internal class LiveKitRoomAdapter(
             audioOptions = AudioOptions(
                 // A voice call: communication audio mode, voice-call stream, speech attributes.
                 audioOutputType = AudioType.CallAudioType(),
-                // `null` is LiveKit's own handler, the audio switch.
-                audioHandler = if (handlesPhoneAudio) null else NoAudioHandler(),
+                // LiveKit leaves the phone's audio mode, audio focus and the route of call audio
+                // alone: the call's audio session has them.
+                audioHandler = NoAudioHandler(),
                 javaAudioDeviceModuleCustomizer = customizer(audioDevice),
             ),
         ),
@@ -185,26 +176,6 @@ internal class LiveKitRoomAdapter(
             is RoomEvent.DataReceived -> listener.onData(event.topic, event.data)
             else -> Unit
         }
-    }
-
-    /**
-     * Routes call audio through LiveKit's audio switch, in a room that has
-     * one. The preference order applies from the next device change on (and
-     * before the call starts); selecting the first available device of that
-     * order applies it now.
-     */
-    override fun route(route: AudioOutputRoute) {
-        val handler = room.audioHandler as? AudioSwitchHandler ?: return
-        val order: List<Class<out AudioDevice>> = when (route) {
-            AudioOutputRoute.SPEAKER -> listOf(SPEAKER, BLUETOOTH, WIRED, EARPIECE)
-            AudioOutputRoute.EARPIECE -> listOf(EARPIECE, BLUETOOTH, WIRED, SPEAKER)
-            // AUTO, and any route this transport does not know.
-            else -> listOf(BLUETOOTH, WIRED, SPEAKER, EARPIECE)
-        }
-        handler.preferredDeviceList = order
-        val available = handler.availableAudioDevices
-        order.firstNotNullOfOrNull { wanted -> available.firstOrNull { wanted.isInstance(it) } }
-            ?.let(handler::selectDevice)
     }
 
     override fun addAgentAudioListener(listener: PcmListener) {
@@ -349,10 +320,5 @@ internal class LiveKitRoomAdapter(
             val deviceEchoCanceller = setup.deviceEchoCanceller ?: return null
             return { builder -> builder.setUseHardwareAcousticEchoCanceler(deviceEchoCanceller) }
         }
-
-        val BLUETOOTH = AudioDevice.BluetoothHeadset::class.java
-        val WIRED = AudioDevice.WiredHeadset::class.java
-        val SPEAKER = AudioDevice.Speakerphone::class.java
-        val EARPIECE = AudioDevice.Earpiece::class.java
     }
 }

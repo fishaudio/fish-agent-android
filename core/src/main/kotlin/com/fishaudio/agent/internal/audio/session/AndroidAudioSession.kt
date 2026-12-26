@@ -1,6 +1,10 @@
 package com.fishaudio.agent.internal.audio.session
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -18,15 +22,14 @@ import java.util.concurrent.Executor
 private const val TAG = "FishAgent"
 
 /**
- * A call's audio session on a phone with Android 12 or later.
+ * A call's audio session on a phone.
  *
  * It works on a thread of its own, one per call. Android's audio calls go to
  * another process and some of them wait there: sending call audio to a
  * Bluetooth headset can take seconds, which the main thread must not spend.
  * The thread also keeps everything in the order it was asked for.
  */
-@RequiresApi(Build.VERSION_CODES.S)
-internal class AndroidAudioSession(context: Context) : CallAudioSession {
+internal class AndroidAudioSession(private val context: Context) : CallAudioSession {
     private val audioManager = context.getSystemService(AudioManager::class.java)
 
     /** Set from [start] to [end]. */
@@ -43,7 +46,12 @@ internal class AndroidAudioSession(context: Context) : CallAudioSession {
         thread.start()
         val handler = Handler(thread.looper).also { this.handler = it }
         handler.post {
-            session = AudioSession(CommunicationDevicePlatform(audioManager, handler)).also { it.start(route) }
+            val platform = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                CommunicationDevicePlatform(audioManager, handler)
+            } else {
+                SwitchesPlatform(context, audioManager, handler)
+            }
+            session = AudioSession(platform, handler::later).also { it.start(route) }
         }
     }
 
@@ -60,33 +68,33 @@ internal class AndroidAudioSession(context: Context) : CallAudioSession {
     }
 }
 
+/** Runs [task] on the handler's thread once [delayMillis] have passed, unless what this returns is called first. */
+private fun Handler.later(delayMillis: Long, task: () -> Unit): () -> Unit {
+    val run = Runnable(task)
+    postDelayed(run, delayMillis)
+    return { removeCallbacks(run) }
+}
+
 /**
- * The phone's audio through Android's communication-device API, which
- * Android 12 brought: the app names the device call audio goes to, and
- * Android does what that device needs, a Bluetooth voice link included.
+ * What a call does to the phone's audio the same way on every Android
+ * version: the mode, the two switches it puts back, audio focus, and the
+ * watch on devices that come and go. How call audio is sent to a route is
+ * what the versions differ in.
  *
- * It holds no logic of its own, only translation, since nothing here runs in
- * unit tests.
+ * Neither this nor what extends it holds logic of its own, only
+ * translation, since nothing here runs in unit tests.
  */
-@RequiresApi(Build.VERSION_CODES.S)
-internal class CommunicationDevicePlatform(
-    private val audioManager: AudioManager,
+internal abstract class AudioManagerPlatform(
+    protected val audioManager: AudioManager,
     /** The audio session's thread. Android calls back on it. */
-    private val handler: Handler,
+    protected val handler: Handler,
 ) : AudioPlatform {
-    // The request LiveKit's audio handling made for a call, so that other apps
-    // see what they saw before the SDK asked for focus itself.
-    private val focusRequest: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build(),
-        )
-        .setAcceptsDelayedFocusGain(true)
-        // Android wants a listener with a request that accepts a delayed gain. Changes of focus are not acted on.
-        .setOnAudioFocusChangeListener({ }, handler)
-        .build()
+    // Changes of focus are not acted on.
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { }
+
+    /** Android 8 brought the request as an object. `null` before. */
+    private val focusRequest: AudioFocusRequest? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) voiceCallFocusRequest(focusListener, handler) else null
 
     private val devicesChanged = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -97,10 +105,6 @@ internal class CommunicationDevicePlatform(
             onRoutesChanged?.invoke()
         }
     }
-
-    // Android can change which devices take call audio without one being connected or removed.
-    private val communicationDeviceChanged = AudioManager.OnCommunicationDeviceChangedListener { onRoutesChanged?.invoke() }
-    private val onThread = Executor { command -> handler.post(command) }
 
     override var mode: Int
         get() = audioManager.mode
@@ -114,7 +118,7 @@ internal class CommunicationDevicePlatform(
             audioManager.isMicrophoneMute = value
         }
 
-    // Deprecated for choosing a route, which select() does. It still tells, and puts back,
+    // Deprecated from Android 12 on for choosing a route. It still tells, and puts back,
     // a loudspeaker the app asked for with it before the call.
     @Suppress("DEPRECATION")
     override var speakerphoneOn: Boolean
@@ -123,15 +127,72 @@ internal class CommunicationDevicePlatform(
             audioManager.isSpeakerphoneOn = value
         }
 
-    override fun requestFocus(): AudioFocusAnswer = when (audioManager.requestAudioFocus(focusRequest)) {
-        AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> AudioFocusAnswer.GRANTED
-        AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> AudioFocusAnswer.DELAYED
-        else -> AudioFocusAnswer.REFUSED
+    // The request LiveKit's audio handling made for a call, so that other apps
+    // see what they saw before the SDK asked for focus itself.
+    @Suppress("DEPRECATION")
+    override fun requestFocus(): AudioFocusAnswer {
+        val answer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioManager.requestAudioFocus(checkNotNull(focusRequest))
+        } else {
+            audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN)
+        }
+        return when (answer) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> AudioFocusAnswer.GRANTED
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> AudioFocusAnswer.DELAYED
+            else -> AudioFocusAnswer.REFUSED
+        }
     }
 
+    @Suppress("DEPRECATION")
     override fun abandonFocus() {
-        audioManager.abandonAudioFocusRequest(focusRequest)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioManager.abandonAudioFocusRequest(checkNotNull(focusRequest))
+        } else {
+            audioManager.abandonAudioFocus(focusListener)
+        }
     }
+
+    override var onRoutesChanged: (() -> Unit)? = null
+        set(value) {
+            val watched = field != null
+            field = value
+            if (value != null && !watched) {
+                audioManager.registerAudioDeviceCallback(devicesChanged, handler)
+                watch(true)
+            } else if (value == null && watched) {
+                audioManager.unregisterAudioDeviceCallback(devicesChanged)
+                watch(false)
+            }
+        }
+
+    /** Starts and stops what a version watches besides devices that come and go. */
+    protected abstract fun watch(on: Boolean)
+}
+
+@RequiresApi(Build.VERSION_CODES.O)
+private fun voiceCallFocusRequest(listener: AudioManager.OnAudioFocusChangeListener, handler: Handler): AudioFocusRequest =
+    AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build(),
+        )
+        .setAcceptsDelayedFocusGain(true)
+        // Android wants a listener with a request that accepts a delayed gain.
+        .setOnAudioFocusChangeListener(listener, handler)
+        .build()
+
+/**
+ * Routing through Android's communication-device API, which Android 12
+ * brought: the app names the device call audio goes to, and Android does
+ * what that device needs, a Bluetooth voice link included.
+ */
+@RequiresApi(Build.VERSION_CODES.S)
+internal class CommunicationDevicePlatform(audioManager: AudioManager, handler: Handler) : AudioManagerPlatform(audioManager, handler) {
+    // Android can change which devices take call audio without one being connected or removed.
+    private val communicationDeviceChanged = AudioManager.OnCommunicationDeviceChangedListener { onRoutesChanged?.invoke() }
+    private val onThread = Executor { command -> handler.post(command) }
 
     override fun availableRoutes(): Set<RouteType> =
         audioManager.availableCommunicationDevices.mapNotNullTo(EnumSet.noneOf(RouteType::class.java)) { routeTypeOf(it.type) }
@@ -141,20 +202,70 @@ internal class CommunicationDevicePlatform(
         return audioManager.setCommunicationDevice(device)
     }
 
+    // Android brings the device up, and plays the call elsewhere by itself while it cannot.
+    override fun isActive(route: RouteType): Boolean = true
+
     override fun clearSelection() = audioManager.clearCommunicationDevice()
 
-    override var onRoutesChanged: (() -> Unit)? = null
-        set(value) {
-            val watched = field != null
-            field = value
-            if (value != null && !watched) {
-                audioManager.registerAudioDeviceCallback(devicesChanged, handler)
-                audioManager.addOnCommunicationDeviceChangedListener(onThread, communicationDeviceChanged)
-            } else if (value == null && watched) {
-                audioManager.unregisterAudioDeviceCallback(devicesChanged)
-                audioManager.removeOnCommunicationDeviceChangedListener(communicationDeviceChanged)
-            }
+    override fun watch(on: Boolean) {
+        if (on) {
+            audioManager.addOnCommunicationDeviceChangedListener(onThread, communicationDeviceChanged)
+        } else {
+            audioManager.removeOnCommunicationDeviceChangedListener(communicationDeviceChanged)
         }
+    }
+}
+
+/**
+ * Routing on Android 7 to 11, with the two switches these versions have
+ * ([SwitchedRoutes]).
+ */
+internal class SwitchesPlatform(
+    private val context: Context,
+    audioManager: AudioManager,
+    handler: Handler,
+) : AudioManagerPlatform(audioManager, handler) {
+    @Suppress("DEPRECATION")
+    private val routes = SwitchedRoutes(
+        speakerphone = { on -> audioManager.isSpeakerphoneOn = on },
+        bluetoothLink = { held -> if (held) audioManager.startBluetoothSco() else audioManager.stopBluetoothSco() },
+    )
+
+    private val makesPhoneCalls = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+
+    /** Whether Android says the voice link to the headset is up. */
+    private var linkUp = false
+
+    private val linkChanged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            linkUp = intent.isLinkUp()
+        }
+    }
+
+    override fun availableRoutes(): Set<RouteType> =
+        switchedRouteTypes(audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }, makesPhoneCalls)
+
+    override fun select(route: RouteType): Boolean {
+        routes.select(route)
+        return true
+    }
+
+    override fun isActive(route: RouteType): Boolean = route != RouteType.BLUETOOTH || linkUp
+
+    override fun clearSelection() = routes.clear()
+
+    override fun watch(on: Boolean) {
+        if (on) {
+            // Android keeps the last state of the link and hands it over at once.
+            val last = context.registerReceiver(linkChanged, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED), null, handler)
+            linkUp = last?.isLinkUp() == true
+        } else {
+            context.unregisterReceiver(linkChanged)
+        }
+    }
+
+    private fun Intent.isLinkUp(): Boolean =
+        getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, AudioManager.SCO_AUDIO_STATE_ERROR) == AudioManager.SCO_AUDIO_STATE_CONNECTED
 }
 
 /**

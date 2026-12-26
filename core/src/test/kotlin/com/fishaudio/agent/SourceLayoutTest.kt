@@ -53,6 +53,27 @@ class SourceLayoutTest {
     }
 
     /**
+     * LiveKit brings an audio handling of its own, which would set the audio
+     * mode, ask for focus and route the call beside the audio session. The
+     * SDK never turns it on, on any Android version, so nothing names it.
+     */
+    @Test
+    fun `nothing uses LiveKit's handling of the phone's audio`() {
+        val sources = File("src/main/kotlin")
+        assertTrue("run from the core module, ${sources.absolutePath} is missing", sources.isDirectory)
+        val audioHandling = Regex("""\bAudioSwitchHandler\b|\bcom\.twilio\.audioswitch\b""")
+        val offending = sources.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .flatMap { file ->
+                file.readLines().mapIndexedNotNull { index, line ->
+                    if (audioHandling.containsMatchIn(line)) "${file.relativeTo(sources)}:${index + 1} ${line.trim()}" else null
+                }
+            }
+            .toList()
+        assertEquals(emptyList<String>(), offending)
+    }
+
+    /**
      * The rest of the SDK reaches a transport by the name in a session token,
      * through the registry. Nothing else knows which transports exist, so one
      * can be added or taken out without touching the session or the public API.

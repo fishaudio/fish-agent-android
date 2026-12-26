@@ -14,6 +14,12 @@ internal enum class RouteType {
     BLUETOOTH,
 }
 
+/**
+ * Runs a task on the audio session's thread once some time has passed.
+ * Calling what it returns takes the task back.
+ */
+internal typealias Later = (delayMillis: Long, task: () -> Unit) -> (() -> Unit)
+
 /** What Android answered when a call asked for audio focus. */
 internal enum class AudioFocusAnswer {
     GRANTED,
@@ -50,6 +56,13 @@ internal interface AudioPlatform {
 
     /** Sends call audio to [route]. `false` when Android did not take the request. */
     fun select(route: RouteType): Boolean
+
+    /**
+     * Whether call audio goes to [route] by now, after [select] took the
+     * request. A Bluetooth headset needs a voice link first, which takes a
+     * moment to come up and may not come up at all.
+     */
+    fun isActive(route: RouteType): Boolean
 
     /** Takes back what [select] asked for: Android chooses the route again. */
     fun clearSelection()

@@ -171,7 +171,8 @@ These are the checks of the tabs, the settings screen and the test builds. The s
 - Muted-speech detection on a phone, with a person talking: the checks above used one synthesized sentence, and looked at the logged event, not at the notice on the screen.
 - The level meters on the screen. The levels the app logs were checked in calls on the emulator; nobody has watched the bars.
 - A call with the software echo canceller. An emulator test creates and releases a room set up for it; nobody has listened to such a call.
-- A wired or Bluetooth headset. Bluetooth needs the app to hold `BLUETOOTH_CONNECT` on Android 12 and later.
+- A wired or Bluetooth headset.
+- A phone with Android 7 to 11, where the SDK routes a call in another way than on Android 12 and later. Those versions ran on the emulator only.
 - An incoming phone call during a call: whether the microphone is released, whether the call resumes, and how it ends.
 - Moving between Wi-Fi and cellular. The phone used had no cellular service.
 - A client tool called by a real agent (the agent used has none configured; the tool path is covered by unit tests).
