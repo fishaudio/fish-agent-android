@@ -14,6 +14,18 @@ internal enum class RouteType {
     BLUETOOTH,
 }
 
+/** What Android tells a call about the audio focus it asked for, after the answer to the request. */
+internal enum class AudioFocusChange {
+    /** The call has the focus: granted after a delay, or returned. */
+    GAINED,
+
+    /** Another app has the focus for a while, a phone call for one, and Android returns it afterwards. */
+    LOST_FOR_NOW,
+
+    /** Another app has the focus, and Android does not return it. */
+    LOST,
+}
+
 /**
  * Runs a task on the audio session's thread once some time has passed.
  * Calling what it returns takes the task back.
@@ -48,6 +60,13 @@ internal interface AudioPlatform {
 
     /** Asks for audio focus for a voice call, to hold until [abandonFocus]. */
     fun requestFocus(): AudioFocusAnswer
+
+    /**
+     * Called with each change of the focus [requestFocus] asked for. `null`
+     * for nobody. A loss that only asks other audio to play lower is not
+     * told: a call does not play lower.
+     */
+    var onFocusChanged: ((AudioFocusChange) -> Unit)?
 
     fun abandonFocus()
 

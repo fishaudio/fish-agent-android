@@ -949,8 +949,10 @@ class ConversationTest {
     private val bluetooth = AudioOutputRoute.BLUETOOTH
 
     /** A call whose audio session has told its routes: a phone on its loudspeaker. */
-    private suspend fun TestScope.callOnTheLoudspeaker(): Triple<Conversation, FakeEnvironment, ArrayList<ConversationEvent>> {
-        val (conversation, environment) = conversation()
+    private suspend fun TestScope.callOnTheLoudspeaker(
+        options: ConversationOptions = ConversationOptions(),
+    ): Triple<Conversation, FakeEnvironment, ArrayList<ConversationEvent>> {
+        val (conversation, environment) = conversation(options = options)
         val seen = ArrayList<ConversationEvent>()
         backgroundScope.launch { conversation.events.collect { seen.add(it) } }
         runCurrent()
@@ -1115,6 +1117,259 @@ class ConversationTest {
         environment.audioSessions[1].report(earpiece, speaker, earpiece)
         runCurrent()
         assertEquals(earpiece, conversation.activeAudioOutput.value)
+    }
+
+    // ---- hold ----
+
+    private fun FakeEnvironment.interrupts(): Int = transport.sent.count { it.string("type") == "user.interrupt" }
+
+    @Test
+    fun `a call is held while another app has the audio for a while`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        assertFalse(conversation.onHold.value)
+        seen.clear()
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        assertTrue(conversation.onHold.value)
+        assertEquals(listOf<ConversationEvent>(ConversationEvent.HoldChange(true)), seen)
+        assertFalse("the microphone is muted for the agent", environment.transport.micEnabled)
+        assertEquals("the agent is silent", 0f, environment.audio.agentVolumes.last())
+        assertEquals("what the agent was saying is interrupted, once", 1, environment.interrupts())
+        assertFalse("the app's own mute is not touched", conversation.micMuted.value)
+        assertEquals("nor its volume", 1f, conversation.outputVolume.value)
+    }
+
+    @Test
+    fun `a held call resumes by itself when the audio is back`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        conversation.setOutputVolume(0.4f)
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        seen.clear()
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+
+        assertFalse(conversation.onHold.value)
+        assertEquals(listOf<ConversationEvent>(ConversationEvent.HoldChange(false)), seen)
+        assertTrue(environment.transport.micEnabled)
+        assertEquals("the agent plays as loud as the app had set it", 0.4f, environment.audio.agentVolumes.last())
+        assertEquals("nothing more is interrupted", 1, environment.interrupts())
+    }
+
+    @Test
+    fun `a call the app has muted stays muted after a hold`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        conversation.setMicMuted(true)
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        assertTrue(conversation.micMuted.value)
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+
+        assertTrue(conversation.micMuted.value)
+        assertFalse(environment.transport.micEnabled)
+    }
+
+    @Test
+    fun `a mute or unmute during a hold is the app's choice for when the call resumes`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        conversation.setMicMuted(true)
+        assertTrue(conversation.micMuted.value)
+        conversation.setMicMuted(false)
+        assertFalse(conversation.micMuted.value)
+        assertFalse("still muted for the agent: the call is held", environment.transport.micEnabled)
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        assertTrue(environment.transport.micEnabled)
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        conversation.setMicMuted(true)
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        assertFalse("muted during the hold, muted after it", environment.transport.micEnabled)
+    }
+
+    @Test
+    fun `a mute that is on its way when the call resumes is not undone by the resume`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        environment.transport.micGate = CompletableDeferred()
+
+        val muting = launch { conversation.setMicMuted(true) }
+        runCurrent()
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        environment.transport.micGate!!.complete(Unit)
+        muting.join()
+        runCurrent()
+
+        assertTrue(conversation.micMuted.value)
+        assertFalse(conversation.onHold.value)
+        assertFalse("the agent does not hear a microphone the app shows as muted", environment.transport.micEnabled)
+    }
+
+    @Test
+    fun `a volume set during a hold applies when the call resumes`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        conversation.setOutputVolume(0.7f)
+        runCurrent()
+        assertEquals(0.7f, conversation.outputVolume.value)
+        assertEquals("the agent stays silent while the call is held", 0f, environment.audio.agentVolumes.last())
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        assertEquals(0.7f, environment.audio.agentVolumes.last())
+    }
+
+    @Test
+    fun `with the option off a call takes no notice of other apps' audio`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker(ConversationOptions { holdOnAudioFocusLoss = false })
+        seen.clear()
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        assertFalse(conversation.onHold.value)
+        assertEquals(emptyList<ConversationEvent>(), seen)
+        assertTrue(environment.transport.micEnabled)
+        assertEquals(listOf(1f), environment.audio.agentVolumes)
+        assertEquals(0, environment.interrupts())
+    }
+
+    @Test
+    fun `a call that starts while another app has the audio starts held, and resumes when it gets the audio`() = runTest {
+        val (conversation, environment) = conversation()
+        val seen = ArrayList<ConversationEvent>()
+        backgroundScope.launch { conversation.events.collect { seen.add(it) } }
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async { conversation.startSession(auth) }
+        runCurrent()
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        assertTrue(conversation.onHold.value)
+        assertTrue(ConversationEvent.HoldChange(true) in seen)
+        assertEquals("nothing to interrupt before the call has connected", 0, environment.interrupts())
+
+        environment.transport.connectGate!!.complete(Unit)
+        start.await()
+        assertEquals(ConversationStatus.CONNECTED, conversation.status.value)
+        assertTrue("held through the start", conversation.onHold.value)
+        assertFalse(environment.transport.micEnabled)
+        assertEquals(0f, environment.audio.agentVolumes.last())
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        assertFalse(conversation.onHold.value)
+        assertTrue(environment.transport.micEnabled)
+        assertEquals(1f, environment.audio.agentVolumes.last())
+    }
+
+    @Test
+    fun `a call that ends while it is held is not held anymore, told before the end`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        seen.clear()
+
+        conversation.endSession()
+        runCurrent()
+
+        assertFalse(conversation.onHold.value)
+        assertEquals(
+            listOf(
+                ConversationEvent.HoldChange(false),
+                ConversationEvent.AudioOutputChange(null, emptySet()),
+                ConversationEvent.StatusChange(ConversationStatus.ENDED),
+                ConversationEvent.Disconnect(EndReason.USER_HANGUP),
+            ),
+            seen,
+        )
+
+        // What its audio session still tells while the phone is put back is not the conversation's anymore.
+        seen.clear()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        assertFalse(conversation.onHold.value)
+        assertEquals(emptyList<ConversationEvent>(), seen)
+    }
+
+    @Test
+    fun `the next call does not start held because the one before ended held`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        conversation.endSession()
+
+        conversation.startSession(auth)
+
+        assertFalse(conversation.onHold.value)
+        assertTrue(environment.transport.micEnabled)
+        assertEquals(listOf(1f), environment.audio.agentVolumes)
+    }
+
+    @Test
+    fun `speech into the microphone of a held call is not reported as muted speech`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker(ConversationOptions { mutedSpeechDetection = true })
+        conversation.setMicMuted(true)
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        seen.clear()
+
+        environment.audio.reportsMutedSpeech(0.5f)
+        runCurrent()
+        assertEquals(emptyList<ConversationEvent>(), seen)
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        environment.audio.reportsMutedSpeech(0.5f)
+        runCurrent()
+        assertTrue("after the hold it is, for a microphone the app has muted", ConversationEvent.MutedSpeech(0.5f) in seen)
+    }
+
+    @Test
+    fun `the microphone's frames stop for a hold and come back after it`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        conversation.setMicrophoneAudioFrameListener { }
+        runCurrent()
+        assertEquals(1, environment.audio.microphoneListeners.size)
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        assertEquals(0, environment.audio.microphoneListeners.size)
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        assertEquals(1, environment.audio.microphoneListeners.size)
+    }
+
+    @Test
+    fun `a hold whose mute the transport fails is reported, and the call is held all the same`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        environment.transport.micError = IOException("the track is gone")
+        seen.clear()
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        assertTrue(conversation.onHold.value)
+        assertEquals(0f, environment.audio.agentVolumes.last())
+        val error = seen.filterIsInstance<ConversationEvent.Error>().single().error
+        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, error.code)
     }
 
     @Test

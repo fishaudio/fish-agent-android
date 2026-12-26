@@ -154,6 +154,13 @@ object Settings {
         help = "Says \"You are muted\" when you talk into a muted microphone. A muted call then sends silence " +
             "where it otherwise mutes the microphone.",
     )
+    val holdOnAudioFocusLoss = ToggleSetting(
+        "holdOnAudioFocusLoss",
+        "Hold the call while another app has the audio",
+        default = true,
+        help = "A phone call, for one: the microphone is muted and the agent is silent until the audio is back. " +
+            "Off, the call goes on beside the other app.",
+    )
     val callNotification = ToggleSetting(
         "callNotification",
         "Call notification and service",
@@ -186,7 +193,7 @@ object Settings {
         Triple(
             "Conversation",
             "A Conversation keeps the options it was made with. A change here makes a new one when the next call starts.",
-            listOf(audioOutput, echoCancellation, mutedSpeechDetection, callNotification),
+            listOf(audioOutput, echoCancellation, mutedSpeechDetection, holdOnAudioFocusLoss, callNotification),
         ),
     )
 }

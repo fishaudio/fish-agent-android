@@ -149,6 +149,7 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `status: StateFlow<ConversationStatus>` | `IDLE` before the first call and after a failed start. Stays `ENDED` after a call until the next one starts. |
 | `mode: StateFlow<AgentMode>` | What the agent is doing. |
 | `micMuted: StateFlow<Boolean>` | |
+| `onHold: StateFlow<Boolean>` | Whether the call is on hold while another app has the audio. See [Hold](#hold). |
 | `audioOutput: StateFlow<AudioOutputRoute>` | The route that was asked for. |
 | `activeAudioOutput: StateFlow<AudioOutputRoute?>` | The route the call plays on: `SPEAKER`, `EARPIECE`, `WIRED_HEADSET` or `BLUETOOTH`, never `AUTO`. `null` without a call. |
 | `availableAudioOutputs: StateFlow<Set<AudioOutputRoute>>` | The routes the call can play on right now. Empty without a call. |
@@ -162,7 +163,7 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `transcript: List<TranscriptSegment>` | Every transcript segment of the current or last call, in conversation order. A snapshot, later segments are not added to it. |
 | `suspend startSession(auth, configure)` | Starts a call. Returns the session ID once connected. |
 | `suspend endSession()` | Hangs up. Safe at any time. |
-| `suspend setMicMuted(muted)` | Also while a call starts: a call muted then captures nothing until it is unmuted. |
+| `suspend setMicMuted(muted)` | Also while a call starts: a call muted then captures nothing until it is unmuted. During a hold the choice applies when the call resumes. |
 | `sendUserMessage(text, audio = false)` | A typed message. The agent answers in text only unless `audio` is true. |
 | `sendUserActivity()`, `interrupt()` | |
 | `setAudioOutput(route)` | `AUTO`, `SPEAKER`, `EARPIECE`, `WIRED_HEADSET` or `BLUETOOTH`, during a call or before one. During a call the route has to be one of `availableAudioOutputs`, or `AUTO`. |
@@ -199,7 +200,7 @@ How a call goes:
 - `sendUserMessage` and `setMicMuted` also work while a call starts. A message is held until the agent is ready, and a mute is made before the microphone is captured. `sendUserActivity` and `interrupt` do nothing until the call has connected. None of them does anything when there is no call, or once it is hung up.
 - The start belongs to the conversation. Cancelling the coroutine that called `startSession` stops the wait, not the call. Call `endSession` to hang up.
 
-**Events.** `events` carries the same events as the Web SDK's [event reference](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/events.md), as subclasses of `ConversationEvent`, and two of its own: `MutedSpeech` (see [Speech into a muted microphone](#speech-into-a-muted-microphone)) and `AudioOutputChange` (see "Where it plays right now" below). It replays nothing: an event emitted before you started collecting is gone, so read state from the flows. A collector that falls more than 256 events behind loses the oldest ones.
+**Events.** `events` carries the same events as the Web SDK's [event reference](https://github.com/fishaudio/fish-agent-sdk/blob/main/docs/events.md), as subclasses of `ConversationEvent`, and three of its own: `MutedSpeech` (see [Speech into a muted microphone](#speech-into-a-muted-microphone)), `AudioOutputChange` (see "Where it plays right now" below) and `HoldChange` (see [Hold](#hold)). It replays nothing: an event emitted before you started collecting is gone, so read state from the flows. A collector that falls more than 256 events behind loses the oldest ones.
 
 **Audio levels.** `outputLevel` follows how loud the agent's voice is, for a waveform or an orb, and `inputLevel` how loud the microphone is, to show the user that they are heard. A level is the RMS of the audio over the last 30 ms, measured on the phone: silence reads 0 and a full-scale sine wave 0.71. Speech stays far below full scale, so a meter usually magnifies the value. A level is measured only while its flow is collected, and it then changes about 30 times a second. It is 0 when nobody collects it (reading `value` alone always gives 0), while its side is silent and when there is no call. Collect it only while the meter is on screen:
 
@@ -293,6 +294,28 @@ In both, nothing the user says while muted leaves the phone, `micMuted` is what 
 
 The option is the same for every call of the conversation. To change it, create another `Conversation`.
 
+## Hold
+
+When another app takes the audio for a while, an incoming phone call for one, the call is put on hold instead of talking over it. The microphone is muted for the agent, the agent is silent, and what it was saying is interrupted. The connection is kept. When Android gives the audio back, the call resumes by itself.
+
+```kotlin
+conversation.onHold.collect { held -> holdBanner.isVisible = held }
+```
+
+`onHold` is the state, and `events` has a `ConversationEvent.HoldChange` for each start and end of a hold. There is nothing to call to start or end one.
+
+- **`micMuted` and `outputVolume` stay the app's own.** A hold changes neither. `setMicMuted` and `setOutputVolume` during a hold are kept, and apply when the call resumes.
+- **A call is held only while Android has promised to give the audio back.** That is how Android reports a phone call or a voice message being recorded. An app that takes the audio for good, a music player that starts for one, does not hold the call: the call goes on beside it, and after that it does not have the audio focus anymore, so a phone call later in the same call does not hold it either. Audio that only asks others to play lower, a navigation prompt for one, does not hold the call.
+- **A call started during a phone call starts held** on Android 8 and later, and resumes when the phone call ends. Android 7 refuses the audio outright there, and the call runs beside the phone call.
+- **The agent does not know about a hold.** The SDK sends it nothing while the call is held, so an agent that hangs up after a time of silence does so on a held call too. An agent made in the console hangs up after 60 seconds of silence unless that setting is changed, so a phone call of more than a minute ends the call with the agent. Raise the agent's silence hangup to allow longer holds.
+- **The microphone's frame listener is not called during a hold**, as while muted, and `MutedSpeech` is not emitted.
+
+To let a call take no notice of other apps' audio, as before 1.2.0:
+
+```kotlin
+ConversationOptions { holdOnAudioFocusLoss = false }
+```
+
 ## The call's audio as PCM
 
 To record a call, draw a waveform from the samples or analyse the audio, set a listener for the agent's audio, the microphone's, or both:
@@ -384,7 +407,7 @@ During a call with the microphone on, the SDK runs a foreground service with an 
 - **`activeAudioOutput` is the route the call was last sent to.** On Android 7 to 11 it is `BLUETOOTH` from the moment the headset is asked for, also in the seconds its voice link takes to come up.
 - **Bluetooth headsets are untested.** The SDK finds a headset and sends a call to it through Android's audio service. It uses no Bluetooth API, declares no Bluetooth permission and asks for none. Nobody has had a call on a Bluetooth headset yet.
 - **Android 7 to 11 are checked on an emulator only.** There the SDK routes a call with the speakerphone switch and a Bluetooth voice link, in code of its own for these versions. An emulator test moves a call between the loudspeaker and the earpiece. No call was checked on a phone with one of these versions, with or without a headset.
-- **Phone calls and other audio focus changes are not handled.** A call asks for audio focus when it starts, and does nothing when another app takes it.
+- **A hold was not checked with a phone call.** An emulator test takes the audio from a call with another player and gives it back. Nobody has taken a phone call during a call on a phone yet.
 - **An end forced by your backend is reported as `user_hangup`.** That is the reason the runtime announces for `POST /v1/agent/sessions/{id}/end`.
 
 ## Troubleshooting

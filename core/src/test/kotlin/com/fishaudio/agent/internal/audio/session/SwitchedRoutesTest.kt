@@ -129,6 +129,7 @@ class SwitchedRoutesTest {
 
         override fun requestFocus() = AudioFocusAnswer.GRANTED
         override fun abandonFocus() = Unit
+        override var onFocusChanged: ((AudioFocusChange) -> Unit)? = null
         override fun availableRoutes(): Set<RouteType> = has.toSet()
 
         override fun select(route: RouteType): Boolean {
@@ -176,8 +177,9 @@ class SwitchedRoutesTest {
     fun `the routes are told the same way on these versions`() {
         val timer = FakeTimer()
         val phone = SwitchedPhone(SPEAKER, EARPIECE, BLUETOOTH)
-        val reports = ArrayList<AudioRoutes>()
-        val session = AudioSession(phone, timer::later, reports::add)
+        val told = Told()
+        val reports = told.routes
+        val session = AudioSession(phone, timer::later, told)
         val bluetooth = AudioOutputRoute.BLUETOOTH
         val speaker = AudioOutputRoute.SPEAKER
         val earpiece = AudioOutputRoute.EARPIECE

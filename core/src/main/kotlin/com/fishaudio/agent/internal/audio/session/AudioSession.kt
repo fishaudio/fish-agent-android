@@ -76,8 +76,8 @@ private fun RouteType.asOutput(): AudioOutputRoute = when (this) {
 internal class AudioSession(
     private val platform: AudioPlatform,
     private val later: Later,
-    /** Told the call's routes once the session has them, and each time they change. Called on the session's thread. */
-    private val onRoutes: (AudioRoutes) -> Unit = {},
+    /** Called on the session's thread. */
+    private val listener: AudioSessionListener = Unheard,
 ) {
     /** The phone's audio before the call. Set from [start] to [end]. */
     private var before: PhoneAudio? = null
@@ -105,6 +105,9 @@ internal class AudioSession(
     var focus: AudioFocusAnswer? = null
         private set
 
+    /** Whether the call waits for audio focus that Android will give it, as [listener] was last told. */
+    private var waitingForFocus = false
+
     fun start(route: AudioOutputRoute) {
         if (before != null) return
         before = PhoneAudio(
@@ -115,8 +118,11 @@ internal class AudioSession(
         requested = route
         // A microphone left muted for the whole phone would make a silent call.
         attempt("unmute the phone's microphone") { platform.microphoneMuted = false }
+        attempt("watch the audio focus") { platform.onFocusChanged = ::onFocusChanged }
         focus = attempt("ask for audio focus") { platform.requestFocus() } ?: AudioFocusAnswer.REFUSED
         if (focus != AudioFocusAnswer.GRANTED) Log.w(TAG, "The call has no audio focus yet: Android answered $focus")
+        // Android grants a delayed request once whoever has the focus lets go. A refused one it never grants.
+        waitForFocus(focus == AudioFocusAnswer.DELAYED)
         attempt("enter communication mode") { platform.mode = AudioManager.MODE_IN_COMMUNICATION }
         attempt("watch the audio routes") { platform.onRoutesChanged = ::applyRoute }
         applyRoute()
@@ -129,6 +135,22 @@ internal class AudioSession(
         if (route != requested) failed.clear()
         requested = route
         applyRoute()
+    }
+
+    /**
+     * The call waits for focus only while Android has promised it: during a
+     * loss for a while, and after a delayed answer. A loss for good is not
+     * waited out, since no gain follows it.
+     */
+    private fun onFocusChanged(change: AudioFocusChange) {
+        if (before == null) return
+        waitForFocus(change == AudioFocusChange.LOST_FOR_NOW)
+    }
+
+    private fun waitForFocus(waiting: Boolean) {
+        if (waiting == waitingForFocus) return
+        waitingForFocus = waiting
+        listener.onWaitingForFocus(waiting)
     }
 
     /**
@@ -150,7 +172,7 @@ internal class AudioSession(
         val routes = AudioRoutes(selected?.asOutput(), HEADSET_FIRST.filter { it in choosable }.mapTo(LinkedHashSet()) { it.asOutput() })
         if (routes != reported) {
             reported = routes
-            onRoutes(routes)
+            listener.onRoutes(routes)
         }
     }
 
@@ -194,6 +216,8 @@ internal class AudioSession(
         failed.clear()
         reported = null
         focus = null
+        waitingForFocus = false
+        attempt("stop watching the audio focus") { platform.onFocusChanged = null }
         attempt("stop watching the audio routes") { platform.onRoutesChanged = null }
         attempt("give back the audio route") { platform.clearSelection() }
         attempt("restore the audio mode") { platform.mode = before.mode }
@@ -211,4 +235,9 @@ internal class AudioSession(
     }
 
     private class PhoneAudio(val mode: Int, val microphoneMuted: Boolean, val speakerphoneOn: Boolean)
+
+    private object Unheard : AudioSessionListener {
+        override fun onRoutes(routes: AudioRoutes) = Unit
+        override fun onWaitingForFocus(waiting: Boolean) = Unit
+    }
 }
