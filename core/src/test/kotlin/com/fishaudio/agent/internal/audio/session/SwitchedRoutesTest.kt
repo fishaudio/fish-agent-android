@@ -1,0 +1,168 @@
+package com.fishaudio.agent.internal.audio.session
+
+import android.media.AudioDeviceInfo
+import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.internal.audio.session.RouteType.BLUETOOTH
+import com.fishaudio.agent.internal.audio.session.RouteType.EARPIECE
+import com.fishaudio.agent.internal.audio.session.RouteType.SPEAKER
+import com.fishaudio.agent.internal.audio.session.RouteType.WIRED_HEADSET
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** Routing with the two switches of Android 7 to 11, and the audio session on top of it. */
+class SwitchedRoutesTest {
+    /** What was asked of the two switches, in order. */
+    private val asked = ArrayList<String>()
+    private val routes = SwitchedRoutes(
+        speakerphone = { on -> asked.add("speakerphone $on") },
+        bluetoothLink = { held -> asked.add(if (held) "start link" else "stop link") },
+    )
+
+    private fun takeAsked(): List<String> = asked.toList().also { asked.clear() }
+
+    @Test
+    fun `the loudspeaker is the speakerphone switch`() {
+        routes.select(SPEAKER)
+        assertEquals(listOf("speakerphone true"), takeAsked())
+    }
+
+    @Test
+    fun `the earpiece and a wired headset are both switches off`() {
+        routes.select(EARPIECE)
+        assertEquals(listOf("speakerphone false"), takeAsked())
+        routes.select(WIRED_HEADSET)
+        assertEquals(listOf("speakerphone false"), takeAsked())
+    }
+
+    @Test
+    fun `a Bluetooth headset is a voice link, started once`() {
+        routes.select(BLUETOOTH)
+        assertEquals(listOf("speakerphone false", "start link"), takeAsked())
+
+        routes.select(BLUETOOTH)
+        assertEquals("the link is not started twice", listOf("speakerphone false"), takeAsked())
+    }
+
+    @Test
+    fun `the link is stopped when the call moves to another route`() {
+        routes.select(BLUETOOTH)
+        takeAsked()
+
+        routes.select(SPEAKER)
+        assertEquals(listOf("speakerphone true", "stop link"), takeAsked())
+
+        routes.select(EARPIECE)
+        assertEquals("and not stopped again", listOf("speakerphone false"), takeAsked())
+    }
+
+    @Test
+    fun `the link is stopped at the end of the call, when there is one`() {
+        routes.select(BLUETOOTH)
+        takeAsked()
+        routes.clear()
+        assertEquals(listOf("stop link"), takeAsked())
+
+        routes.select(SPEAKER)
+        takeAsked()
+        routes.clear()
+        assertEquals("a call on the loudspeaker has no link to stop", emptyList<String>(), takeAsked())
+    }
+
+    @Test
+    fun `a headset is tried again with a new link`() {
+        routes.select(BLUETOOTH)
+        routes.select(SPEAKER)
+        takeAsked()
+
+        routes.select(BLUETOOTH)
+        assertEquals(listOf("speakerphone false", "start link"), takeAsked())
+    }
+
+    @Test
+    fun `the devices of Android 7 to 11 map to route types, and music-only Bluetooth is none`() {
+        assertEquals(SPEAKER, switchedRouteTypeOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+        assertEquals(EARPIECE, switchedRouteTypeOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
+        for (wired in listOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)) {
+            assertEquals("device type $wired", WIRED_HEADSET, switchedRouteTypeOf(wired))
+        }
+        assertEquals(BLUETOOTH, switchedRouteTypeOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
+        assertNull(switchedRouteTypeOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertNull(switchedRouteTypeOf(AudioDeviceInfo.TYPE_TELEPHONY))
+        assertNull(switchedRouteTypeOf(AudioDeviceInfo.TYPE_HDMI))
+    }
+
+    // ---- a whole call on these versions: the audio session over the two switches ----
+
+    /** A phone with Android 7 to 11, faked down to its two switches. */
+    private inner class SwitchedPhone(vararg routes: RouteType) : AudioPlatform {
+        val has = routes.toMutableSet()
+        var linkUp = false
+
+        override var mode = 0
+        override var microphoneMuted = false
+        override var speakerphoneOn = false
+            set(value) {
+                asked.add("speakerphone $value")
+                field = value
+            }
+
+        override fun requestFocus() = AudioFocusAnswer.GRANTED
+        override fun abandonFocus() = Unit
+        override fun availableRoutes(): Set<RouteType> = has.toSet()
+
+        override fun select(route: RouteType): Boolean {
+            this@SwitchedRoutesTest.routes.select(route)
+            return true
+        }
+
+        override fun isActive(route: RouteType) = route != BLUETOOTH || linkUp
+        override fun clearSelection() = this@SwitchedRoutesTest.routes.clear()
+        override var onRoutesChanged: (() -> Unit)? = null
+    }
+
+    @Test
+    fun `a call on a headset starts one link and stops it when the call ends`() {
+        val timer = FakeTimer()
+        val phone = SwitchedPhone(SPEAKER, EARPIECE, BLUETOOTH)
+        val session = AudioSession(phone, timer::later)
+
+        session.start(AudioOutputRoute.AUTO)
+        assertEquals(listOf("speakerphone false", "start link"), takeAsked())
+        phone.linkUp = true
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        assertEquals(emptyList<String>(), takeAsked())
+
+        session.end()
+        assertEquals(listOf("stop link", "speakerphone false"), takeAsked())
+    }
+
+    @Test
+    fun `a link that does not come up is stopped, and the call plays on the loudspeaker`() {
+        val timer = FakeTimer()
+        val phone = SwitchedPhone(SPEAKER, EARPIECE, BLUETOOTH)
+        val session = AudioSession(phone, timer::later)
+        session.start(AudioOutputRoute.AUTO)
+        takeAsked()
+
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        assertEquals(listOf("speakerphone true", "stop link"), takeAsked())
+
+        session.end()
+        assertEquals("no link is left to stop", listOf("speakerphone false"), takeAsked())
+    }
+
+    @Test
+    fun `a headset turned off during the call stops its link and moves the call`() {
+        val timer = FakeTimer()
+        val phone = SwitchedPhone(SPEAKER, EARPIECE, BLUETOOTH).apply { linkUp = true }
+        val session = AudioSession(phone, timer::later)
+        session.start(AudioOutputRoute.AUTO)
+        takeAsked()
+
+        phone.has.remove(BLUETOOTH)
+        phone.onRoutesChanged?.invoke()
+
+        assertEquals(listOf("speakerphone true", "stop link"), takeAsked())
+    }
+}

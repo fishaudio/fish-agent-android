@@ -1,7 +1,6 @@
 package com.fishaudio.agent.internal.audio.session
 
 import com.fishaudio.agent.audio.AudioOutputRoute
-import com.fishaudio.agent.internal.transport.AudioRouter
 
 /**
  * The audio session of one call, as the conversation holds it: the phone's
@@ -11,9 +10,12 @@ import com.fishaudio.agent.internal.transport.AudioRouter
  * Its methods are called on the main dispatcher and return at once. What they
  * ask for happens in the order they were called.
  */
-internal interface CallAudioSession : AudioRouter {
+internal interface CallAudioSession {
     /** Sets the phone up for a call whose audio plays on [route]. */
     fun start(route: AudioOutputRoute)
+
+    /** Changes where the call's audio plays. Does nothing before [start] and after [end]. */
+    fun route(route: AudioOutputRoute)
 
     /** Puts the phone back as it was before [start]. Does nothing for a session that was never started. */
     fun end()
