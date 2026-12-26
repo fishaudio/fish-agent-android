@@ -62,18 +62,26 @@ class AudioSessionTest {
         started.start(AudioOutputRoute.SPEAKER, told::add)
 
         awaitCondition("the loudspeaker as the active route, with ${outputs()}") { told.lastOrNull()?.active == AudioOutputRoute.SPEAKER }
-        assertEquals(
-            "a phone can play a call on its loudspeaker and its earpiece, and the emulator has no headset",
-            listOf(AudioOutputRoute.SPEAKER, AudioOutputRoute.EARPIECE),
-            told.last().available.toList(),
-        )
+        val available = told.last().available.toList()
+        if (AudioOutputRoute.EARPIECE in available) {
+            assertEquals("the emulator has no headset", listOf(AudioOutputRoute.SPEAKER, AudioOutputRoute.EARPIECE), available)
 
-        started.route(AudioOutputRoute.EARPIECE)
-        awaitCondition("the earpiece as the active route, after $told") { told.lastOrNull()?.active == AudioOutputRoute.EARPIECE }
+            started.route(AudioOutputRoute.EARPIECE)
+            awaitCondition("the earpiece as the active route, after $told") { told.lastOrNull()?.active == AudioOutputRoute.EARPIECE }
 
-        started.route(AudioOutputRoute.AUTO)
-        awaitCondition("the loudspeaker again for AUTO, after $told") { told.lastOrNull()?.active == AudioOutputRoute.SPEAKER }
-        assertEquals("one report for each change", 3, told.size)
+            started.route(AudioOutputRoute.AUTO)
+            awaitCondition("the loudspeaker again for AUTO, after $told") { told.lastOrNull()?.active == AudioOutputRoute.SPEAKER }
+            assertEquals("one report for each change", 3, told.size)
+        } else {
+            // A device without an earpiece, as the Android 16 emulator is to Android: asked for one, the call stays where it is.
+            assertEquals(listOf(AudioOutputRoute.SPEAKER), available)
+
+            started.route(AudioOutputRoute.EARPIECE)
+            started.route(AudioOutputRoute.AUTO)
+            awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
+            Thread.sleep(500)
+            assertEquals("nothing more to tell", 1, told.size)
+        }
     }
 
     // ---- Android 7 to 11: the speakerphone switch ----
