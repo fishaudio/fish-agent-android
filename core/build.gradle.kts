@@ -1,6 +1,7 @@
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
 import kotlinx.validation.KotlinApiBuildTask
 import kotlinx.validation.KotlinApiCompareTask
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
@@ -43,6 +44,11 @@ android {
             // The tests of the API file and of the source layout read these.
             it.inputs.file(file("api/core.api"))
             it.inputs.dir(file("src/main/kotlin"))
+            // The POM as it would be published, for the test of what an app's Kotlin compiler has to read.
+            val pom = layout.buildDirectory.file("publications/maven/pom-default.xml")
+            it.dependsOn("generatePomFileForMavenPublication")
+            it.systemProperty("fishAgent.pom", pom.get().asFile.path)
+            it.inputs.file(pom)
         }
     }
 }
@@ -50,6 +56,19 @@ android {
 kotlin {
     // Every public declaration must say so: nothing becomes API by accident.
     explicitApi()
+
+    // What an app's compiler has to read. A Kotlin compiler reads the classes of
+    // its own language version and of the next one, so these two lines are what
+    // lets an app built with Kotlin 2.1 use the SDK. Without them they would
+    // follow the compiler the Android Gradle Plugin brings, and an upgrade of
+    // the plugin would raise what apps need without a word.
+    compilerOptions {
+        languageVersion.set(KotlinVersion.KOTLIN_2_2)
+        apiVersion.set(KotlinVersion.KOTLIN_2_2)
+    }
+
+    // The same for the standard library the POM names: an app's compiler reads that too.
+    coreLibrariesVersion = "2.2.10"
 }
 
 // The version reaches the code as an internal Kotlin constant. AGP's BuildConfig

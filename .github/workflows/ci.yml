@@ -38,6 +38,12 @@ jobs:
       - name: Build the Maven artifacts
         run: ./gradlew :core:publishAllPublicationsToStagingRepository
 
+      # The docs promise that an app built with Kotlin 2.1 can use the SDK.
+      # This builds one against the artifacts the step above wrote.
+      - name: Build an app with Kotlin 2.1 against the Maven artifacts
+        working-directory: compat/kotlin-2.1-app
+        run: ./gradlew assembleDebug
+
       # The example is minified with R8, so this also checks that the SDK
       # needs no extra rules in an app.
       - name: Build the example app

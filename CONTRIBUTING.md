@@ -49,6 +49,10 @@ These rules keep additions from breaking apps too.
 - **No `const val` for a value that changes between releases.** A `const val` is copied into the app when the app is compiled, so `FishAgentSdk.VERSION` is a property.
 - **API that is not settled is marked `@ExperimentalFishAgentApi`**, so an app has to opt in to use it.
 
+## The Kotlin an app needs
+
+An app needs Kotlin 2.1 or newer. What decides that is the Kotlin version the SDK's classes are written for and the standard library its POM names, and both are set in `core/build.gradle.kts`, so that they do not follow the compiler the Android Gradle Plugin brings. `KotlinCompatibilityTest` fails when either changes, and CI builds [`compat/kotlin-2.1-app`](compat/kotlin-2.1-app), an app with Kotlin 2.1.0, against the Maven artifacts.
+
 ## Inside the SDK
 
 These rules keep the inside free to change.
