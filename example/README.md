@@ -14,7 +14,7 @@ As it comes, the app never holds the Fish API key. It asks a backend for a sessi
    node --env-file=.env.local index.mjs
    ```
 
-   It listens on port 3001. The agent needs a published version.
+   It listens on port 3001, on this machine only: whoever reaches it gets session tokens for your agent. The agent needs a published version.
 
 2. Open `example` in Android Studio and run the `app` configuration on an emulator, or from a terminal:
 
@@ -23,11 +23,21 @@ As it comes, the app never holds the Fish API key. It asks a backend for a sessi
    ./gradlew :app:installDebug
    ```
 
-   On an emulator the app reaches the backend at `http://10.0.2.2:3001/agent-session`. On a phone, pass the address of your machine on the local network:
+   On an emulator the app reaches the backend at `http://10.0.2.2:3001/agent-session`, which is the default. A phone has two ways:
 
-   ```sh
-   ./gradlew :app:installDebug -PfishAgent.tokenUrl=http://192.168.1.20:3001/agent-session
-   ```
+   - Over the USB cable, with nothing opened to the network. `adb reverse` makes the phone's own port 3001 lead to your machine's:
+
+     ```sh
+     adb reverse tcp:3001 tcp:3001
+     ./gradlew :app:installDebug -PfishAgent.tokenUrl=http://localhost:3001/agent-session
+     ```
+
+   - Over the local network. Start the backend with `HOST=0.0.0.0`, so that it listens on every interface, and pass the address of your machine. Do this on a network you trust: everyone on it can then get session tokens.
+
+     ```sh
+     HOST=0.0.0.0 node --env-file=.env.local index.mjs
+     ./gradlew :app:installDebug -PfishAgent.tokenUrl=http://192.168.1.20:3001/agent-session
+     ```
 
 3. Tap **Start call** and allow the microphone.
 
@@ -71,10 +81,10 @@ Anyone who has that APK can read the key out of it. Use a key made for testing, 
 
 ## What to look at
 
-- [`MainActivity.kt`](app/src/main/kotlin/com/fishaudio/agent/example/MainActivity.kt) is the call. `startCall` asks for the microphone permission, gets the session and starts the call. `observe` turns the conversation's flows (`status`, `mode`, `micMuted`, `messages`, `events`) into what is on screen.
-- [`CallViewModel.kt`](app/src/main/kotlin/com/fishaudio/agent/example/CallViewModel.kt) holds the `Conversation`, so a call survives the Activity being recreated (rotation, for one). The `get_device_info` client tool is passed when the `Conversation` is created. Add a client tool with that name to your agent to see it called. Any other client tool your agent calls goes to the fallback tool, which answers that the example has no tool of that name.
+- [`MainActivity.kt`](app/src/main/kotlin/com/fishaudio/agent/example/MainActivity.kt) is the screen of the call. `startCall` asks for the microphone permission and hands the start to the ViewModel. `observe` turns the conversation's flows (`status`, `mode`, `micMuted`, `messages`, `events`) into what is on screen.
+- [`CallViewModel.kt`](app/src/main/kotlin/com/fishaudio/agent/example/CallViewModel.kt) holds the `Conversation`, so a call survives the Activity being recreated (rotation, for one). Its `startCall` gets the session and starts the call in the ViewModel's scope, so a start survives that too, and it keeps the error a start ends with for the Activity that is there then. The `get_device_info` client tool is passed when the `Conversation` is created. Add a client tool with that name to your agent to see it called. Any other client tool your agent calls goes to the fallback tool, which answers that the example has no tool of that name.
 - [`Sessions.kt`](app/src/main/kotlin/com/fishaudio/agent/example/Sessions.kt) has the three ways a call gets its session: a token backend, a public agent, which needs no backend, and the API key of a test build.
-- [`Settings.kt`](app/src/main/kotlin/com/fishaudio/agent/example/Settings.kt) lists the settings and turns them into the SDK's options. `MainActivity` opts in to `ExperimentalFishAgentApi` for the `origin` option of a public agent.
+- [`Settings.kt`](app/src/main/kotlin/com/fishaudio/agent/example/Settings.kt) lists the settings and turns them into the SDK's options. `CallViewModel` opts in to `ExperimentalFishAgentApi` for the `origin` option of a public agent.
 
 Two things in the project are for development only. Remove them in an app of your own: `android:usesCleartextTraffic` in the manifest (for the local backend over plain http), and the `includeBuild` block in `settings.gradle.kts` (an app gets the SDK from Maven Central).
 
@@ -86,14 +96,16 @@ Debug builds can be driven with `adb`, so a call can be checked without touching
 
 ```sh
 adb logcat -s FishExample &
-adb shell am start -n com.fishaudio.agent.example/.MainActivity --es cmd start
-adb shell "am start -n com.fishaudio.agent.example/.MainActivity --es cmd msg --es text 'Where is my order?'"
-adb shell am start -n com.fishaudio.agent.example/.MainActivity --es cmd hangup
+adb shell am start -n com.fishaudio.agent.example/.CommandActivity --es cmd start
+adb shell "am start -n com.fishaudio.agent.example/.CommandActivity --es cmd msg --es text 'Where is my order?'"
+adb shell am start -n com.fishaudio.agent.example/.CommandActivity --es cmd hangup
 ```
+
+Commands come only from `adb`. A command can start a call and, with `set`, say where the app sends an API key, so another app on the phone must not be able to send one. [`CommandActivity`](app/src/main/kotlin/com/fishaudio/agent/example/Commands.kt) takes them, and its manifest entry asks the sender for the `DUMP` permission, which `adb`'s shell holds and an app cannot get. The main screen, which any app can start, reads nothing from the Intent that starts it.
 
 Commands: `start`, `start-text` (no microphone), `start-public` (text is `agentId|serverUrl|origin`), `start-key` (text is `apiKey|agentId|serverUrl`; the text of this one is not logged), `hangup`, `restart` (hang up and call again at once), `mute`, `unmute`, `msg`, `interrupt`, `route` (text is `auto`, `speaker` or `earpiece`), `volume` (text is a number from 0 to 1), `frames` (text is `on` or `off`: logs once a second how many audio frames each side of the call delivered), `tab` (text is `chat`, `transcript`, `events` or `audio`), `settings` (opens the settings screen, which logs `settings shown`), `set` (text is `name=value`: stores a setting under the name it has in [`Settings.kt`](app/src/main/kotlin/com/fishaudio/agent/example/Settings.kt), for example `mutedSpeechDetection=true`). The app logs `conversation echoCancellation=… mutedSpeechDetection=…` for the `Conversation` it starts with and for each one it makes after that. `start`, `start-text` and `restart` get the session the way the settings say, which is the token backend unless that was changed. Grant the microphone first with `adb shell pm grant com.fishaudio.agent.example android.permission.RECORD_AUDIO`. To keep the commands in a release build, add `-PfishAgent.automation=true`.
 
-The software echo canceller and muted-speech detection are settings of the app. A build can also start with them on: `-PfishAgent.echoCancellation=software` makes calls with WebRTC's software echo canceller instead of the phone's own, and `-PfishAgent.mutedSpeechDetection=true` tells you when you talk into a muted microphone. The app then shows "You are muted" and logs `muted-speech`, and a muted call sends silence where it otherwise mutes the microphone. A scripted check can turn the detection on without another build, with the launch that starts the app: `adb shell am force-stop com.fishaudio.agent.example`, then `adb shell am start -n com.fishaudio.agent.example/.MainActivity --es muted-speech-detection on`. The app logs `launch mutedSpeechDetection=true` when it started that way.
+The software echo canceller and muted-speech detection are settings of the app. A build can also start with them on: `-PfishAgent.echoCancellation=software` makes calls with WebRTC's software echo canceller instead of the phone's own, and `-PfishAgent.mutedSpeechDetection=true` tells you when you talk into a muted microphone. The app then shows "You are muted" and logs `muted-speech`, and a muted call sends silence where it otherwise mutes the microphone. A scripted check turns the detection on without another build with the command `set` and the text `mutedSpeechDetection=true`. It holds from the next call on.
 
 [`device-tests`](device-tests) runs checks like these by itself on an emulator, in CI and on your machine. The repository's README says how.
 

@@ -34,29 +34,33 @@ dependencies {
 
 ## Start a call
 
-Keep the `Conversation` somewhere that outlives an Activity instance, so that rotating the device does not end the call:
+Keep the `Conversation`, and start its calls, somewhere that outlives an Activity instance, so that rotating the device ends neither a call nor the start of one:
 
 ```kotlin
 class CallViewModel(application: Application) : AndroidViewModel(application) {
     val conversation = Conversation(application)
 
+    fun startCall() {
+        viewModelScope.launch {
+            try {
+                conversation.startSession(SessionAuth.AgentId("your-agent-id"))
+            } catch (_: ConversationStartCancelledException) {
+                // The user hung up while the call was starting.
+            } catch (error: FishAgentException) {
+                // error.code says why the call did not start. Keep it for the screen to show.
+            }
+        }
+    }
+
     override fun onCleared() = conversation.close()
 }
 ```
 
-Start the call from a coroutine, for example when the user taps a button in a `ComponentActivity`:
+The SDK does not ask for the microphone permission. Ask first, for example when the user taps a button in a `ComponentActivity`:
 
 ```kotlin
 lifecycleScope.launch {
-    // The SDK does not ask for the microphone permission. Ask first.
-    if (!FishAgentPermissions.requestMicrophonePermission(this@CallActivity)) return@launch
-    try {
-        viewModel.conversation.startSession(SessionAuth.AgentId("your-agent-id"))
-    } catch (_: ConversationStartCancelledException) {
-        // The user hung up while the call was starting.
-    } catch (error: FishAgentException) {
-        // error.code says why the call did not start.
-    }
+    if (FishAgentPermissions.requestMicrophonePermission(this@CallActivity)) viewModel.startCall()
 }
 ```
 
@@ -64,8 +68,10 @@ lifecycleScope.launch {
 
 ```kotlin
 val token = SessionToken.fromJson(responseBodyFromYourBackend)
-viewModel.conversation.startSession(SessionAuth.Token(token))
+conversation.startSession(SessionAuth.Token(token))
 ```
+
+Ask your backend in `startCall` too. A request made in the Activity's scope is cancelled when the device rotates, and the call never starts.
 
 Do not ship an API key inside an app.
 

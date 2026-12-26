@@ -8,10 +8,13 @@ import { after, before, describe, test } from "node:test";
 import {
   DEBUG_APK,
   Logcat,
+  OTHER_APK,
+  OTHER_APP,
   RELEASE_APK,
   awaitNetwork,
   callService,
   command,
+  commandFromOtherApp,
   foregroundCallService,
   inForeground,
   install,
@@ -21,6 +24,7 @@ import {
   poll,
   pressBack,
   pressHome,
+  rotate,
   screenshot,
   shell,
   showing,
@@ -49,6 +53,7 @@ for (const { name, apk } of builds) {
     before(async () => {
       backend = await startFakeBackend();
       await install(apk);
+      await install(OTHER_APK, OTHER_APP);
       await awaitNetwork();
       logcat.start();
     });
@@ -65,6 +70,25 @@ for (const { name, apk } of builds) {
       await logcat.waitFor(/^state status=IDLE /);
       appPid = await pid();
       assert.ok(appPid, "the app is not running");
+    });
+
+    // A command can start a call and say where an API key goes. The main
+    // screen, which any app can start, takes none from the Intent that
+    // starts it, and the Activity that takes them is one Android lets only
+    // adb start. The tests after this one send the same command from adb.
+    test("another app cannot send a command", LIMIT, async () => {
+      const mark = logcat.mark();
+      const sent = logcat.otherApp.length;
+      const requests = backend.requests.length;
+      await commandFromOtherApp("start-public", `unreachable|${backend.url}`);
+      await poll("the other app to have sent its Intents", () => logcat.otherApp.length > sent);
+      assert.equal(logcat.otherApp.at(-1), "sent command-activity=refused main-activity=started");
+
+      // Long enough for a command to be taken and its session request to arrive.
+      await sleep(5_000);
+      assert.deepEqual(logcat.events.slice(mark).filter((event) => event.startsWith("cmd ")), []);
+      assert.equal(backend.requests.length, requests, "a session request arrived");
+      assert.equal(logcat.states().at(-1)?.status, "IDLE");
     });
 
     test("a public agent request carries the Origin it was given", LIMIT, async () => {
@@ -140,6 +164,35 @@ for (const { name, apk } of builds) {
       assert.deepEqual(logcat.events.slice(mark).filter((event) => event.startsWith("shown-error ")), []);
     });
 
+    // Android makes the Activity anew when the screen turns. The start is
+    // the screen's, not one Activity's: it goes on, and when it fails, the
+    // Activity that is there then shows it. With a key the session request
+    // is the app's own, as it is with a token backend.
+    test("a start goes on when the screen turns while the session request is on its way", LIMIT, async () => {
+      const mark = logcat.mark();
+      const requests = backend.requests.length;
+      const joins = backend.roomConnections();
+      await command("start-key", `device-test-key|held|${backend.url}`);
+      await poll("the session request to arrive", () => backend.requests.length > requests);
+
+      await rotate(true);
+      let turned;
+      try {
+        turned = await logcat.waitFor(/^recreated$/, { from: mark, timeoutMs: 20_000 });
+        backend.release();
+        // The app goes on to the room it was given.
+        await poll("the app to start joining the room", () => backend.roomConnections() > joins, { timeoutMs: 20_000 });
+        // The room says nothing, so the start fails, and the new Activity says so.
+        await logcat.waitFor(/^shown-error message=connection_failed: /, { from: turned.next, timeoutMs: 90_000, errorsFail: false });
+      } finally {
+        await rotate(false);
+      }
+      // Upright again, with the Activity that follows. It shows the error it found, before it says it is there.
+      await logcat.waitFor(/^recreated$/, { from: turned.next, timeoutMs: 20_000, errorsFail: false });
+      await logcat.settled("IDLE");
+      await noCallService();
+    });
+
     // A test build carries a key and creates the session itself. Here the
     // key comes with the command, and the room cannot be reached.
     test("a call started with an API key asks for the session with that key", LIMIT, async () => {
@@ -213,15 +266,6 @@ for (const { name, apk } of builds) {
     test("the app is still running and did not crash", LIMIT, async () => {
       assert.equal(logcat.crashed(), false, "the app crashed, see the logcat artifact");
       assert.equal(await pid(), appPid);
-    });
-
-    // Last, since it starts the app again. What the option does to a call needs a real one.
-    test("a launch can turn muted-speech detection on", LIMIT, async () => {
-      const mark = logcat.mark();
-      await launch({ mutedSpeechDetection: true });
-      await logcat.waitFor(/^launch mutedSpeechDetection=true$/, { from: mark });
-      await logcat.waitFor(/^state status=IDLE /, { from: mark });
-      assert.equal(logcat.crashed(), false, "the app crashed, see the logcat artifact");
     });
   });
 }

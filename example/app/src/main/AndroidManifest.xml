@@ -28,5 +28,13 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:windowSoftInputMode="stateHidden|adjustResize" />
+        <!-- Scripted checks send their commands here (see the README). Only a
+             sender that holds DUMP can start it: adb's shell does, and an
+             app cannot get that permission. -->
+        <activity
+            android:name=".CommandActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 </manifest>

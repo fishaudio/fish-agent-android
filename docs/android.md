@@ -92,11 +92,28 @@ Anyone with the agent ID can start sessions, billed to the agent's owner. For a 
 
 ## Quick start
 
-Keep the `Conversation` somewhere that outlives an Activity instance. Android recreates an Activity when the device rotates and at other configuration changes; a `Conversation` that is closed in `onDestroy` ends the call each time.
+Keep the `Conversation`, and start its calls, somewhere that outlives an Activity instance. Android recreates an Activity when the device rotates and at other configuration changes. A `Conversation` that is closed in `onDestroy` ends the call each time, and a token request made in the Activity's scope is cancelled with it, so the call never starts.
 
 ```kotlin
 class CallViewModel(application: Application) : AndroidViewModel(application) {
     val conversation = Conversation(application)
+
+    /** Why the last start failed, for whichever Activity is there to show it. */
+    val startError = MutableStateFlow<FishAgentException?>(null)
+
+    fun startCall() {
+        viewModelScope.launch {
+            startError.value = null
+            try {
+                val token = SessionToken.fromJson(fetchTokenFromYourBackend())
+                conversation.startSession(SessionAuth.Token(token))
+            } catch (_: ConversationStartCancelledException) {
+                // The user hung up while the call was starting.
+            } catch (error: FishAgentException) {
+                startError.value = error
+            }
+        }
+    }
 
     override fun onCleared() = conversation.close()
 }
@@ -105,16 +122,8 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
 ```kotlin
 // In an Activity or a composable's click handler:
 lifecycleScope.launch {
-    // The SDK does not ask for the microphone permission. Ask first.
-    if (!FishAgentPermissions.requestMicrophonePermission(activity)) return@launch
-    try {
-        val token = SessionToken.fromJson(fetchTokenFromYourBackend())
-        viewModel.conversation.startSession(SessionAuth.Token(token))
-    } catch (_: ConversationStartCancelledException) {
-        // The user hung up while the call was starting.
-    } catch (error: FishAgentException) {
-        showError(error.code, error.message)
-    }
+    // The SDK does not ask for the microphone permission. Ask first: that takes the Activity.
+    if (FishAgentPermissions.requestMicrophonePermission(activity)) viewModel.startCall()
 }
 ```
 
@@ -380,3 +389,4 @@ During a call with the microphone on, the SDK runs a foreground service with an 
 | The agent stops hearing the user in the background | The call service is not running: `callNotification` is `null`, or the service was refused because the call started while the app was in the background. |
 | No call notification | The app does not hold `POST_NOTIFICATIONS`. The service still runs. |
 | The call ends when the phone rotates or the screen turns off | The `Conversation` is held by the Activity and closed in `onDestroy`. Hold it in a ViewModel. |
+| A call never starts when the phone rotates right after the tap, or its failure is not shown | The request to your backend runs in the Activity's scope and is cancelled with the Activity. Make it, and call `startSession`, in the ViewModel's scope, as in the [quick start](#quick-start). |

@@ -16,7 +16,7 @@ The tests run on the JVM. They include:
 They run on an Android emulator in CI ([`device-tests.yml`](.github/workflows/device-tests.yml)), on Android 7.0 and 16. They cover what the JVM tests cannot.
 
 - [`core/src/androidTest`](core/src/androidTest) runs the SDK against the real system. It reads the merged manifest, puts the call service in the foreground, and fails a start with the real LiveKit room.
-- [`example/device-tests`](example/device-tests) drives the example app through `adb`, in its debug and its minified release build. A local server stands in for the Fish API, so the tests need no backend and no key.
+- [`example/device-tests`](example/device-tests) drives the example app through `adb`, in its debug and its minified release build. A local server stands in for the Fish API, so the tests need no backend and no key. A second small app (`example/device-tests/other-app`) stands for any other app on the device, to show that only `adb` can send the example its commands.
 
 Every pull request runs them. With write access to the repository, you can also run them on a branch and read the result:
 
@@ -31,7 +31,7 @@ With an emulator running on your machine:
 
 ```sh
 ./gradlew :core:connectedDebugAndroidTest
-(cd example && ./gradlew :app:assembleDebug :app:assembleRelease -PfishAgent.automation=true)
+(cd example && ./gradlew :app:assembleDebug :app:assembleRelease :other-app:assembleDebug -PfishAgent.automation=true)
 node --test example/device-tests/smoke.test.mjs
 ```
 
