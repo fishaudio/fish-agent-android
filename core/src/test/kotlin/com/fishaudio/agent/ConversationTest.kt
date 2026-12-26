@@ -942,6 +942,181 @@ class ConversationTest {
         assertEquals("the ended call's audio session is not touched", 3, audioSession.asked.size)
     }
 
+    // ---- the active route and the routes that can be chosen ----
+
+    private val speaker = AudioOutputRoute.SPEAKER
+    private val earpiece = AudioOutputRoute.EARPIECE
+    private val bluetooth = AudioOutputRoute.BLUETOOTH
+
+    /** A call whose audio session has told its routes: a phone on its loudspeaker. */
+    private suspend fun TestScope.callOnTheLoudspeaker(): Triple<Conversation, FakeEnvironment, ArrayList<ConversationEvent>> {
+        val (conversation, environment) = conversation()
+        val seen = ArrayList<ConversationEvent>()
+        backgroundScope.launch { conversation.events.collect { seen.add(it) } }
+        runCurrent()
+        conversation.startSession(auth)
+        environment.audioSessions.single().report(speaker, speaker, earpiece)
+        runCurrent()
+        return Triple(conversation, environment, seen)
+    }
+
+    @Test
+    fun `without a call there is no active route and none to choose`() = runTest {
+        val (conversation, _) = conversation()
+
+        assertNull(conversation.activeAudioOutput.value)
+        assertEquals(emptySet<AudioOutputRoute>(), conversation.availableAudioOutputs.value)
+    }
+
+    @Test
+    fun `a call shows where it plays and what can be chosen`() = runTest {
+        val (conversation, _, seen) = callOnTheLoudspeaker()
+
+        assertEquals(speaker, conversation.activeAudioOutput.value)
+        assertEquals(setOf(speaker, earpiece), conversation.availableAudioOutputs.value)
+        assertEquals("the requested route is still the requested one", AudioOutputRoute.AUTO, conversation.audioOutput.value)
+        assertEquals(
+            listOf(ConversationEvent.AudioOutputChange(speaker, setOf(speaker, earpiece))),
+            seen.filterIsInstance<ConversationEvent.AudioOutputChange>(),
+        )
+    }
+
+    @Test
+    fun `a headset connected or removed during a call changes both and is one event`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        environment.audioSessions.single().report(bluetooth, bluetooth, speaker, earpiece)
+        runCurrent()
+
+        assertEquals(bluetooth, conversation.activeAudioOutput.value)
+        assertEquals(listOf(bluetooth, speaker, earpiece), conversation.availableAudioOutputs.value.toList())
+        assertEquals(listOf<ConversationEvent>(ConversationEvent.AudioOutputChange(bluetooth, setOf(bluetooth, speaker, earpiece))), seen)
+
+        seen.clear()
+        environment.audioSessions.single().report(speaker, speaker, earpiece)
+        runCurrent()
+
+        assertEquals(speaker, conversation.activeAudioOutput.value)
+        assertEquals(listOf<ConversationEvent>(ConversationEvent.AudioOutputChange(speaker, setOf(speaker, earpiece))), seen)
+    }
+
+    @Test
+    fun `routes told again without a change are no event`() = runTest {
+        val (_, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        environment.audioSessions.single().report(speaker, speaker, earpiece)
+        runCurrent()
+
+        assertEquals(emptyList<ConversationEvent>(), seen)
+    }
+
+    @Test
+    fun `a route that cannot be chosen during a call is refused and nothing changes`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        conversation.setAudioOutput(bluetooth)
+        runCurrent()
+
+        assertEquals(AudioOutputRoute.AUTO, conversation.audioOutput.value)
+        assertEquals(speaker, conversation.activeAudioOutput.value)
+        assertEquals("the audio session is not asked", listOf("start auto"), environment.audioSessions.single().asked)
+        val error = (seen.single() as ConversationEvent.Error).error
+        assertEquals(FishAgentErrorCode.DEVICE_CHANGE_FAILED, error.code)
+        assertEquals("The call cannot play on bluetooth right now. It can play on: speaker, earpiece", error.message)
+    }
+
+    @Test
+    fun `a route that can be chosen is taken, and AUTO always is`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        conversation.setAudioOutput(earpiece)
+        conversation.setAudioOutput(AudioOutputRoute.AUTO)
+        runCurrent()
+
+        assertEquals(AudioOutputRoute.AUTO, conversation.audioOutput.value)
+        assertEquals(listOf("start auto", "route earpiece", "route auto"), environment.audioSessions.single().asked)
+        assertEquals(emptyList<ConversationEvent>(), seen)
+    }
+
+    @Test
+    fun `before a call any route is taken, and the call starts with it`() = runTest {
+        val (conversation, environment) = conversation()
+        val seen = ArrayList<ConversationEvent>()
+        backgroundScope.launch { conversation.events.collect { seen.add(it) } }
+        runCurrent()
+
+        conversation.setAudioOutput(bluetooth)
+        runCurrent()
+        assertEquals(bluetooth, conversation.audioOutput.value)
+        assertEquals(emptyList<ConversationEvent>(), seen)
+
+        conversation.startSession(auth)
+        assertEquals(listOf("start bluetooth"), environment.audioSessions.single().asked)
+        // No headset yet: the call plays where it can, and the request stays.
+        environment.audioSessions.single().report(speaker, speaker, earpiece)
+        runCurrent()
+        assertEquals(bluetooth, conversation.audioOutput.value)
+        assertEquals(speaker, conversation.activeAudioOutput.value)
+        assertTrue(seen.none { it is ConversationEvent.Error })
+    }
+
+    @Test
+    fun `a call that ends has no active route anymore, told before the end`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        conversation.endSession()
+        runCurrent()
+
+        assertNull(conversation.activeAudioOutput.value)
+        assertEquals(emptySet<AudioOutputRoute>(), conversation.availableAudioOutputs.value)
+        assertEquals(
+            listOf(
+                ConversationEvent.AudioOutputChange(null, emptySet()),
+                ConversationEvent.StatusChange(ConversationStatus.ENDED),
+                ConversationEvent.Disconnect(EndReason.USER_HANGUP),
+            ),
+            seen,
+        )
+
+        // What the audio session still tells while the phone is put back is not the conversation's anymore.
+        seen.clear()
+        environment.audioSessions.single().report(bluetooth, bluetooth, speaker)
+        runCurrent()
+        assertNull(conversation.activeAudioOutput.value)
+        assertEquals(emptyList<ConversationEvent>(), seen)
+    }
+
+    @Test
+    fun `a call ended by the other side has no active route anymore either`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        environment.transport.state(TransportConnectionState.DISCONNECTED, DisconnectReasons.ROOM_DELETED)
+        runCurrent()
+
+        assertNull(conversation.activeAudioOutput.value)
+        assertEquals(ConversationEvent.AudioOutputChange(null, emptySet()), seen.first())
+        assertTrue("the end is the last thing the call emits", seen.last() is ConversationEvent.Disconnect)
+    }
+
+    @Test
+    fun `the next call starts without the routes of the one before`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        conversation.endSession()
+
+        conversation.startSession(auth)
+
+        assertNull("until its audio session has told them", conversation.activeAudioOutput.value)
+        environment.audioSessions[1].report(earpiece, speaker, earpiece)
+        runCurrent()
+        assertEquals(earpiece, conversation.activeAudioOutput.value)
+    }
+
     @Test
     fun `each call gets an audio session of its own, after the one before has put the phone back`() = runTest {
         val (conversation, environment) = conversation()

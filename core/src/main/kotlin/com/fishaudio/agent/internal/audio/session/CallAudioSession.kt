@@ -11,8 +11,12 @@ import com.fishaudio.agent.audio.AudioOutputRoute
  * ask for happens in the order they were called.
  */
 internal interface CallAudioSession {
-    /** Sets the phone up for a call whose audio plays on [route]. */
-    fun start(route: AudioOutputRoute)
+    /**
+     * Sets the phone up for a call whose audio plays on [route]. [onRoutes]
+     * is told the call's routes once the session has them, and each time
+     * they change until [end]. It may be called on any thread.
+     */
+    fun start(route: AudioOutputRoute, onRoutes: (AudioRoutes) -> Unit)
 
     /** Changes where the call's audio plays. Does nothing before [start] and after [end]. */
     fun route(route: AudioOutputRoute)

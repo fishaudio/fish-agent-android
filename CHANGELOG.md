@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Where the agent's voice plays, and where it can.** `Conversation.activeAudioOutput` is the route the call plays on, and `availableAudioOutputs` the routes it can play on right now, for a picker. `ConversationEvent.AudioOutputChange` reports each change of either, a headset that is connected or removed for one. `audioOutput` is still the route that was asked for.
+- **Headsets as routes.** `AudioOutputRoute.WIRED_HEADSET` is a headset on a cable or by USB, and `AudioOutputRoute.BLUETOOTH` a Bluetooth headset, and on Android 12 and later also a Bluetooth hearing aid.
+- **Changed:** during a call, `setAudioOutput` with a route the call cannot play on is not taken anymore: nothing changes, and `events` has an `Error` with the code `DEVICE_CHANGE_FAILED`. Before, `EARPIECE` on a tablet was taken and played on the loudspeaker. Before a call any route is still taken, and such a call still plays where it can.
 - **Changed:** the SDK sets up the phone's audio for a call itself, where LiveKit's audio handling did it before. It puts the phone in communication mode, asks for audio focus and sends call audio to its route, and it puts the phone back when the call ends. On Android 12 and later it names the device with Android's communication-device API. On Android 7 to 11 it uses the speakerphone switch and a Bluetooth voice link. `AUTO`, `SPEAKER` and `EARPIECE` choose the same routes as before, with these differences on Android 7 to 11:
   - A Bluetooth headset is found in Android's list of audio devices, which asks for no Bluetooth permission. Before, it was found through Android's Bluetooth API, and an app without the permission that API asked for never played a call on one.
   - A USB headset counts as a wired headset.

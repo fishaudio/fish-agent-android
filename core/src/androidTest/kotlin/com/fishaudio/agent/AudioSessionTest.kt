@@ -8,7 +8,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.audio.session.AndroidAudioSession
+import com.fishaudio.agent.internal.audio.session.AudioRoutes
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,6 +52,38 @@ class AudioSessionTest {
     private fun outputs(): String =
         audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString(prefix = "output device types ") { it.type.toString() }
 
+    // ---- every version: the routes a call tells ----
+
+    @Test
+    fun aCallTellsWhereItPlaysAndMovesBetweenTheLoudspeakerAndTheEarpiece() {
+        val told = CopyOnWriteArrayList<AudioRoutes>()
+        val started = AndroidAudioSession(targetContext).also { session = it }
+
+        started.start(AudioOutputRoute.SPEAKER, told::add)
+
+        awaitCondition("the loudspeaker as the active route, with ${outputs()}") { told.lastOrNull()?.active == AudioOutputRoute.SPEAKER }
+        val available = told.last().available.toList()
+        if (AudioOutputRoute.EARPIECE in available) {
+            assertEquals("the emulator has no headset", listOf(AudioOutputRoute.SPEAKER, AudioOutputRoute.EARPIECE), available)
+
+            started.route(AudioOutputRoute.EARPIECE)
+            awaitCondition("the earpiece as the active route, after $told") { told.lastOrNull()?.active == AudioOutputRoute.EARPIECE }
+
+            started.route(AudioOutputRoute.AUTO)
+            awaitCondition("the loudspeaker again for AUTO, after $told") { told.lastOrNull()?.active == AudioOutputRoute.SPEAKER }
+            assertEquals("one report for each change", 3, told.size)
+        } else {
+            // A device without an earpiece, as the Android 16 emulator is to Android: asked for one, the call stays where it is.
+            assertEquals(listOf(AudioOutputRoute.SPEAKER), available)
+
+            started.route(AudioOutputRoute.EARPIECE)
+            started.route(AudioOutputRoute.AUTO)
+            awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
+            Thread.sleep(500)
+            assertEquals("nothing more to tell", 1, told.size)
+        }
+    }
+
     // ---- Android 7 to 11: the speakerphone switch ----
 
     @Test
@@ -60,7 +95,7 @@ class AudioSessionTest {
         val modeBefore = audioManager.mode
         val started = AndroidAudioSession(targetContext).also { session = it }
 
-        started.start(AudioOutputRoute.SPEAKER)
+        started.start(AudioOutputRoute.SPEAKER) {}
 
         awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
         awaitCondition("the speakerphone on, with ${outputs()}") { speakerphone }
@@ -79,7 +114,7 @@ class AudioSessionTest {
         awaitCondition("the speakerphone on before the call") { speakerphone }
         val started = AndroidAudioSession(targetContext).also { session = it }
 
-        started.start(AudioOutputRoute.EARPIECE)
+        started.start(AudioOutputRoute.EARPIECE) {}
 
         awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
         awaitCondition("the speakerphone off, with ${outputs()}") { !speakerphone }
@@ -94,7 +129,7 @@ class AudioSessionTest {
     fun beforeAndroid12ARouteChosenDuringTheCallMovesTheSwitch() {
         speakerphone = false
         val started = AndroidAudioSession(targetContext).also { session = it }
-        started.start(AudioOutputRoute.EARPIECE)
+        started.start(AudioOutputRoute.EARPIECE) {}
         awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
 
         started.route(AudioOutputRoute.SPEAKER)
@@ -112,7 +147,7 @@ class AudioSessionTest {
         val modeBefore = audioManager.mode
         val started = AndroidAudioSession(targetContext).also { session = it }
 
-        started.start(AudioOutputRoute.SPEAKER)
+        started.start(AudioOutputRoute.SPEAKER) {}
 
         awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
         awaitCondition("call audio on the loudspeaker") {
