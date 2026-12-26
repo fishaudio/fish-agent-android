@@ -15,7 +15,7 @@ It has no UI. You build the screen; the SDK gives you the state to show.
 ## Requirements
 
 - **Android 7.0 (API 24) or later.** Built against API 36.
-- **Kotlin 2.1 or newer** in the app's build. The SDK is compiled with Kotlin 2.2, which older compilers cannot read.
+- **Kotlin 2.1 or newer** in the app's build. The SDK's classes, and the Kotlin standard library it brings, are written for Kotlin 2.2, which a Kotlin 2.1 compiler reads and an older one does not.
 - **Kotlin coroutines.** State is exposed as `StateFlow`, events as `SharedFlow`.
 - **Your own backend** to create session tokens, or a public agent (see [Starting a session](#starting-a-session)). Do not ship an API key inside an app.
 - **Tested with** `io.livekit:livekit-android` 2.30.0, Android Gradle Plugin 9.2 and Gradle 9.4, on a Pixel 8 with Android 17 and an Android 16 emulator. Other versions may work but are untested.
