@@ -59,6 +59,21 @@ These rules keep the inside free to change.
 
 Comments in the sources that name `packages/…` or `docs/protocol.md` mean files in [fish-agent-sdk](https://github.com/fishaudio/fish-agent-sdk): the TypeScript SDK this one is ported from, and the protocol it follows.
 
+## A newer LiveKit in the app
+
+The SDK is compiled against the LiveKit in `gradle/libs.versions.toml`, and an app can move to a newer 2.x. Nothing compiles the SDK again when it does: the classes of the release run with the newer LiveKit beside them, and a method they call that has another signature there fails when the call reaches it.
+
+- **`LiveKitLinkageTest`** reads the SDK's class files and looks up every LiveKit and WebRTC class, field and method they use in the LiveKit on the test classpath. It also checks that the LiveKit interfaces the SDK implements have no method it lacks. It runs with the other JVM tests.
+- **`-PlivekitRuntimeVersion=…`** gives the tests, on the JVM and on a device, that LiveKit in place of the one the SDK is compiled against. The SDK's classes are compiled as before. A test in each place fails if the tests got another LiveKit than was asked for.
+
+  ```sh
+  ./gradlew :core:testDebugUnitTest -PlivekitRuntimeVersion=2.32.0
+  ```
+
+- **The weekly job [LiveKit latest](.github/workflows/livekit-latest.yml)** runs both with the newest 2.x: the JVM tests, and the device tests on the Android 16 emulator, which make a real LiveKit room. Its summary names the two LiveKit versions and, when it fails, the member or the test. `gh workflow run livekit-latest.yml -f livekit=<version>` runs it with any other LiveKit.
+
+The check cannot see a constant whose value changed or a method that still exists and does something else. The device tests cover what they run, which does not include a call that connects.
+
 ## Releases
 
 Releases are described in [`RELEASING.md`](RELEASING.md).
