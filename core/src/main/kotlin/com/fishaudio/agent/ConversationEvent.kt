@@ -192,6 +192,20 @@ public abstract class ConversationEvent internal constructor() {
             "AudioOutputChange(activeAudioOutput=$activeAudioOutput, availableAudioOutputs=$availableAudioOutputs)"
     }
 
+    /**
+     * The call was put on hold, or it resumed: [onHold] is
+     * [Conversation.onHold] after the change. A call that ends while it is
+     * held emits one with `false` before its [Disconnect].
+     */
+    public class HoldChange internal constructor(public val onHold: Boolean) : ConversationEvent() {
+        override fun equals(other: Any?): Boolean =
+            other is HoldChange && onHold == other.onHold
+
+        override fun hashCode(): Int = Objects.hash(onHold)
+
+        override fun toString(): String = "HoldChange(onHold=$onHold)"
+    }
+
     /** Something failed. It does not by itself mean the call ended; [Disconnect] says that. */
     public class Error internal constructor(public val error: FishAgentException) : ConversationEvent() {
         override fun equals(other: Any?): Boolean =

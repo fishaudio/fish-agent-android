@@ -94,6 +94,7 @@ class CallViewModel(application: Application, launch: SavedStateHandle) : Androi
         // It changes how mute works, so an app turns it on only to tell its
         // user "you are muted".
         mutedSpeechDetection = detectionAtLaunch || settings[Settings.mutedSpeechDetection]
+        holdOnAudioFocusLoss = settings[Settings.holdOnAudioFocusLoss]
     }
 
     private fun newConversation(options: ConversationOptions) = Conversation(

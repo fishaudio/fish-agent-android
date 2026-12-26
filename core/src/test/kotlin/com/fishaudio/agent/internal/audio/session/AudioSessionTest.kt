@@ -70,6 +70,14 @@ internal class FakeAudioPlatform(vararg routes: RouteType = arrayOf(SPEAKER, EAR
         hasFocus = false
     }
 
+    override var onFocusChanged: ((AudioFocusChange) -> Unit)? = null
+
+    /** Android tells the call about its focus. */
+    fun focus(change: AudioFocusChange) {
+        hasFocus = change == AudioFocusChange.GAINED
+        onFocusChanged?.invoke(change)
+    }
+
     override fun availableRoutes(): Set<RouteType> = routes.toSet()
 
     override fun select(route: RouteType): Boolean {
@@ -100,6 +108,20 @@ internal class FakeAudioPlatform(vararg routes: RouteType = arrayOf(SPEAKER, EAR
 
     /** What was asked of the phone since the last call of this. */
     fun takeLog(): List<String> = log.toList().also { log.clear() }
+}
+
+/** Everything an audio session told its call, in order: `routes …` and `waiting true` or `waiting false`. */
+internal class Told : AudioSessionListener {
+    val routes = ArrayList<AudioRoutes>()
+    val waiting = ArrayList<Boolean>()
+
+    override fun onRoutes(routes: AudioRoutes) {
+        this.routes.add(routes)
+    }
+
+    override fun onWaitingForFocus(waiting: Boolean) {
+        this.waiting.add(waiting)
+    }
 }
 
 /** The audio session's clock, faked: a task runs when the test lets its time pass. */
@@ -326,8 +348,9 @@ class AudioSessionTest {
 
     @Test
     fun `a start tells the active route and the routes that can be chosen`() {
-        val reports = ArrayList<AudioRoutes>()
-        AudioSession(FakeAudioPlatform(SPEAKER, EARPIECE), timer::later, reports::add).start(auto)
+        val told = Told()
+        val reports = told.routes
+        AudioSession(FakeAudioPlatform(SPEAKER, EARPIECE), timer::later, told).start(auto)
 
         assertEquals(listOf(routes(speaker, speaker, earpiece)), reports)
         assertEquals("in the order AUTO prefers them", listOf(speaker, earpiece), reports.single().available.toList())
@@ -336,8 +359,9 @@ class AudioSessionTest {
     @Test
     fun `a headset connected or removed is one report with both changes`() {
         val phone = FakeAudioPlatform(SPEAKER, EARPIECE)
-        val reports = ArrayList<AudioRoutes>()
-        AudioSession(phone, timer::later, reports::add).start(auto)
+        val told = Told()
+        val reports = told.routes
+        AudioSession(phone, timer::later, told).start(auto)
         reports.clear()
 
         phone.connect(BLUETOOTH)
@@ -351,8 +375,9 @@ class AudioSessionTest {
     @Test
     fun `a headset that does not move the call still changes what can be chosen`() {
         val phone = FakeAudioPlatform(SPEAKER, EARPIECE)
-        val reports = ArrayList<AudioRoutes>()
-        AudioSession(phone, timer::later, reports::add).start(speaker)
+        val told = Told()
+        val reports = told.routes
+        AudioSession(phone, timer::later, told).start(speaker)
         reports.clear()
 
         phone.connect(BLUETOOTH)
@@ -363,8 +388,9 @@ class AudioSessionTest {
     @Test
     fun `the earpiece cannot be chosen while a wired headset is plugged in`() {
         val phone = FakeAudioPlatform(SPEAKER, EARPIECE)
-        val reports = ArrayList<AudioRoutes>()
-        AudioSession(phone, timer::later, reports::add).start(earpiece)
+        val told = Told()
+        val reports = told.routes
+        AudioSession(phone, timer::later, told).start(earpiece)
         reports.clear()
 
         phone.connect(WIRED_HEADSET)
@@ -377,8 +403,9 @@ class AudioSessionTest {
 
     @Test
     fun `a tablet has no earpiece to choose`() {
-        val reports = ArrayList<AudioRoutes>()
-        AudioSession(FakeAudioPlatform(SPEAKER), timer::later, reports::add).start(earpiece)
+        val told = Told()
+        val reports = told.routes
+        AudioSession(FakeAudioPlatform(SPEAKER), timer::later, told).start(earpiece)
 
         assertEquals(listOf(routes(speaker, speaker)), reports)
     }
@@ -386,8 +413,9 @@ class AudioSessionTest {
     @Test
     fun `nothing is told when nothing changed`() {
         val phone = FakeAudioPlatform(SPEAKER, EARPIECE)
-        val reports = ArrayList<AudioRoutes>()
-        val session = AudioSession(phone, timer::later, reports::add)
+        val told = Told()
+        val reports = told.routes
+        val session = AudioSession(phone, timer::later, told)
         session.start(auto)
         reports.clear()
 
@@ -401,8 +429,9 @@ class AudioSessionTest {
     @Test
     fun `a headset that is passed over can still be chosen, and the next route is the active one`() {
         val phone = phoneWithSlowHeadset()
-        val reports = ArrayList<AudioRoutes>()
-        AudioSession(phone, timer::later, reports::add).start(auto)
+        val told = Told()
+        val reports = told.routes
+        AudioSession(phone, timer::later, told).start(auto)
         assertEquals(listOf(routes(bluetooth, bluetooth, speaker, earpiece)), reports)
 
         reports.clear()
@@ -424,8 +453,9 @@ class AudioSessionTest {
     @Test
     fun `nothing is told after the end`() {
         val phone = FakeAudioPlatform(SPEAKER, EARPIECE)
-        val reports = ArrayList<AudioRoutes>()
-        val session = AudioSession(phone, timer::later, reports::add)
+        val told = Told()
+        val reports = told.routes
+        val session = AudioSession(phone, timer::later, told)
         session.start(auto)
         reports.clear()
 
@@ -565,6 +595,121 @@ class AudioSessionTest {
         assertEquals(0, timer.waiting)
     }
 
+    // ---- waiting for audio focus ----
+
+    @Test
+    fun `a call that has the focus does not wait, and says nothing about it`() {
+        val told = Told()
+        AudioSession(FakeAudioPlatform(), timer::later, told).start(auto)
+
+        assertEquals(emptyList<Boolean>(), told.waiting)
+    }
+
+    @Test
+    fun `a call waits while another app has the focus for a while, and no longer when it is back`() {
+        val phone = FakeAudioPlatform()
+        val told = Told()
+        AudioSession(phone, timer::later, told).start(auto)
+
+        phone.focus(AudioFocusChange.LOST_FOR_NOW)
+        assertEquals(listOf(true), told.waiting)
+
+        phone.focus(AudioFocusChange.GAINED)
+        assertEquals(listOf(true, false), told.waiting)
+    }
+
+    @Test
+    fun `a call does not wait for focus that is lost for good`() {
+        val phone = FakeAudioPlatform()
+        val told = Told()
+        AudioSession(phone, timer::later, told).start(auto)
+
+        phone.focus(AudioFocusChange.LOST)
+
+        assertEquals(emptyList<Boolean>(), told.waiting)
+        assertEquals("and does not ask for it again", 1, phone.takeLog().count { it == "requestFocus" })
+    }
+
+    @Test
+    fun `focus lost for good while the call waits ends the wait`() {
+        val phone = FakeAudioPlatform()
+        val told = Told()
+        AudioSession(phone, timer::later, told).start(auto)
+        phone.focus(AudioFocusChange.LOST_FOR_NOW)
+
+        phone.focus(AudioFocusChange.LOST)
+
+        assertEquals(listOf(true, false), told.waiting)
+    }
+
+    @Test
+    fun `a call whose request Android answers with later starts waiting, until the focus is granted`() {
+        val phone = FakeAudioPlatform()
+        phone.focusAnswer = AudioFocusAnswer.DELAYED
+        val told = Told()
+        AudioSession(phone, timer::later, told).start(auto)
+        assertEquals(listOf(true), told.waiting)
+        assertEquals("the phone is set up for the call all the same", AudioManager.MODE_IN_COMMUNICATION, phone.mode)
+
+        phone.focus(AudioFocusChange.GAINED)
+
+        assertEquals(listOf(true, false), told.waiting)
+    }
+
+    @Test
+    fun `a call whose request Android refuses runs without focus and does not wait`() {
+        val phone = FakeAudioPlatform()
+        phone.focusAnswer = AudioFocusAnswer.REFUSED
+        val told = Told()
+        AudioSession(phone, timer::later, told).start(auto)
+
+        assertEquals(emptyList<Boolean>(), told.waiting)
+        assertEquals(SPEAKER, phone.selected)
+    }
+
+    @Test
+    fun `the same thing told twice is told on once`() {
+        val phone = FakeAudioPlatform()
+        val told = Told()
+        AudioSession(phone, timer::later, told).start(auto)
+
+        phone.focus(AudioFocusChange.GAINED)
+        phone.focus(AudioFocusChange.LOST_FOR_NOW)
+        phone.focus(AudioFocusChange.LOST_FOR_NOW)
+        phone.focus(AudioFocusChange.GAINED)
+        phone.focus(AudioFocusChange.GAINED)
+
+        assertEquals(listOf(true, false), told.waiting)
+    }
+
+    @Test
+    fun `a call that ended is told nothing about its focus anymore`() {
+        val phone = FakeAudioPlatform()
+        val told = Told()
+        val session = AudioSession(phone, timer::later, told)
+        session.start(auto)
+        val listening = phone.onFocusChanged
+
+        session.end()
+
+        assertNull(phone.onFocusChanged)
+        listening?.invoke(AudioFocusChange.LOST_FOR_NOW)
+        assertEquals(emptyList<Boolean>(), told.waiting)
+    }
+
+    @Test
+    fun `the routes of a call that waits are kept up all the same`() {
+        val phone = FakeAudioPlatform(SPEAKER, EARPIECE)
+        val told = Told()
+        AudioSession(phone, timer::later, told).start(auto)
+        phone.focus(AudioFocusChange.LOST_FOR_NOW)
+
+        phone.connect(BLUETOOTH)
+
+        assertEquals(BLUETOOTH, phone.selected)
+        assertEquals(bluetooth, told.routes.last().active)
+    }
+
     // ---- the end of a call ----
 
     @Test
@@ -638,8 +783,9 @@ class AudioSessionTest {
     fun `with every route refused the call still runs`() {
         val phone = FakeAudioPlatform(SPEAKER, EARPIECE)
         phone.refused.addAll(listOf(SPEAKER, EARPIECE))
-        val reports = ArrayList<AudioRoutes>()
-        val session = AudioSession(phone, timer::later, reports::add)
+        val told = Told()
+        val reports = told.routes
+        val session = AudioSession(phone, timer::later, told)
 
         session.start(auto)
 

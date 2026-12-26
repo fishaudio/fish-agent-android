@@ -9,6 +9,7 @@ import androidx.test.filters.SdkSuppress
 import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.audio.session.AndroidAudioSession
 import com.fishaudio.agent.internal.audio.session.AudioRoutes
+import com.fishaudio.agent.internal.audio.session.AudioSessionListener
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -44,6 +45,8 @@ class AudioSessionTest {
     @After
     fun tearDown() {
         session?.end()
+        @Suppress("DEPRECATION")
+        audioManager.abandonAudioFocus(otherPlayer)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) speakerphone = speakerphoneBeforeTheTest
         screen.close()
     }
@@ -52,14 +55,73 @@ class AudioSessionTest {
     private fun outputs(): String =
         audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString(prefix = "output device types ") { it.type.toString() }
 
+    /** What the audio session told, kept for the test's thread to read. */
+    private class Heard : AudioSessionListener {
+        val routes = CopyOnWriteArrayList<AudioRoutes>()
+        val waiting = CopyOnWriteArrayList<Boolean>()
+
+        override fun onRoutes(routes: AudioRoutes) {
+            this.routes.add(routes)
+        }
+
+        override fun onWaitingForFocus(waiting: Boolean) {
+            this.waiting.add(waiting)
+        }
+    }
+
+    // ---- every version: audio focus ----
+
+    /** Another player in this app, which Android treats as it would another app's. */
+    private val otherPlayer = AudioManager.OnAudioFocusChangeListener { }
+
+    @Suppress("DEPRECATION")
+    private fun otherPlayerTakesTheAudio(hint: Int) {
+        assertEquals(
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED,
+            audioManager.requestAudioFocus(otherPlayer, AudioManager.STREAM_MUSIC, hint),
+        )
+    }
+
+    @Test
+    fun aCallWaitsWhileAnotherPlayerHasTheAudioForAWhile() {
+        val heard = Heard()
+        val started = AndroidAudioSession(targetContext).also { session = it }
+        started.start(AudioOutputRoute.SPEAKER, heard)
+        awaitCondition("the call's routes") { heard.routes.isNotEmpty() }
+        assertEquals("a call that got the focus does not wait", emptyList<Boolean>(), heard.waiting.toList())
+
+        otherPlayerTakesTheAudio(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        awaitCondition("the call to wait for the audio") { heard.waiting.toList() == listOf(true) }
+
+        @Suppress("DEPRECATION")
+        audioManager.abandonAudioFocus(otherPlayer)
+        awaitCondition("the call to have the audio again") { heard.waiting.toList() == listOf(true, false) }
+    }
+
+    @Test
+    fun aCallDoesNotWaitForAudioThatIsTakenForGood() {
+        val heard = Heard()
+        val started = AndroidAudioSession(targetContext).also { session = it }
+        started.start(AudioOutputRoute.SPEAKER, heard)
+        awaitCondition("the call's routes") { heard.routes.isNotEmpty() }
+
+        otherPlayerTakesTheAudio(AudioManager.AUDIOFOCUS_GAIN)
+        // Android tells the call of its loss on the session's thread. Nothing follows that could be waited for.
+        Thread.sleep(1_000)
+
+        assertEquals(emptyList<Boolean>(), heard.waiting.toList())
+        assertEquals("the call goes on", AudioManager.MODE_IN_COMMUNICATION, audioManager.mode)
+    }
+
     // ---- every version: the routes a call tells ----
 
     @Test
     fun aCallTellsWhereItPlaysAndMovesBetweenTheLoudspeakerAndTheEarpiece() {
-        val told = CopyOnWriteArrayList<AudioRoutes>()
+        val heard = Heard()
+        val told = heard.routes
         val started = AndroidAudioSession(targetContext).also { session = it }
 
-        started.start(AudioOutputRoute.SPEAKER, told::add)
+        started.start(AudioOutputRoute.SPEAKER, heard)
 
         awaitCondition("the loudspeaker as the active route, with ${outputs()}") { told.lastOrNull()?.active == AudioOutputRoute.SPEAKER }
         val available = told.last().available.toList()
@@ -95,7 +157,7 @@ class AudioSessionTest {
         val modeBefore = audioManager.mode
         val started = AndroidAudioSession(targetContext).also { session = it }
 
-        started.start(AudioOutputRoute.SPEAKER) {}
+        started.start(AudioOutputRoute.SPEAKER, Heard())
 
         awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
         awaitCondition("the speakerphone on, with ${outputs()}") { speakerphone }
@@ -114,7 +176,7 @@ class AudioSessionTest {
         awaitCondition("the speakerphone on before the call") { speakerphone }
         val started = AndroidAudioSession(targetContext).also { session = it }
 
-        started.start(AudioOutputRoute.EARPIECE) {}
+        started.start(AudioOutputRoute.EARPIECE, Heard())
 
         awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
         awaitCondition("the speakerphone off, with ${outputs()}") { !speakerphone }
@@ -129,7 +191,7 @@ class AudioSessionTest {
     fun beforeAndroid12ARouteChosenDuringTheCallMovesTheSwitch() {
         speakerphone = false
         val started = AndroidAudioSession(targetContext).also { session = it }
-        started.start(AudioOutputRoute.EARPIECE) {}
+        started.start(AudioOutputRoute.EARPIECE, Heard())
         awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
 
         started.route(AudioOutputRoute.SPEAKER)
@@ -147,7 +209,7 @@ class AudioSessionTest {
         val modeBefore = audioManager.mode
         val started = AndroidAudioSession(targetContext).also { session = it }
 
-        started.start(AudioOutputRoute.SPEAKER) {}
+        started.start(AudioOutputRoute.SPEAKER, Heard())
 
         awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
         awaitCondition("call audio on the loudspeaker") {

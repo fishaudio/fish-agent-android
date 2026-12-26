@@ -38,7 +38,7 @@ internal class AndroidAudioSession(private val context: Context) : CallAudioSess
     /** Used on the session's thread only. */
     private var session: AudioSession? = null
 
-    override fun start(route: AudioOutputRoute, onRoutes: (AudioRoutes) -> Unit) {
+    override fun start(route: AudioOutputRoute, listener: AudioSessionListener) {
         if (handler != null) return
         val thread = HandlerThread("FishAgentAudioSession")
         // A failure nobody foresaw ends this thread and is reported in the log. It never takes the app down.
@@ -51,7 +51,7 @@ internal class AndroidAudioSession(private val context: Context) : CallAudioSess
             } else {
                 SwitchesPlatform(context, audioManager, handler)
             }
-            session = AudioSession(platform, handler::later, onRoutes).also { it.start(route) }
+            session = AudioSession(platform, handler::later, listener).also { it.start(route) }
         }
     }
 
@@ -89,8 +89,19 @@ internal abstract class AudioManagerPlatform(
     /** The audio session's thread. Android calls back on it. */
     protected val handler: Handler,
 ) : AudioPlatform {
-    // Changes of focus are not acted on.
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { }
+    // Android 7 calls this on the main thread, whatever thread asked for the focus.
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        val told = when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> AudioFocusChange.GAINED
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> AudioFocusChange.LOST_FOR_NOW
+            AudioManager.AUDIOFOCUS_LOSS -> AudioFocusChange.LOST
+            // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK: a call does not play lower.
+            else -> null
+        }
+        if (told != null) handler.post { onFocusChanged?.invoke(told) }
+    }
+
+    override var onFocusChanged: ((AudioFocusChange) -> Unit)? = null
 
     /** Android 8 brought the request as an object. `null` before. */
     private val focusRequest: AudioFocusRequest? =
