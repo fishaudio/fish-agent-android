@@ -605,7 +605,7 @@ class MainActivity : ComponentActivity() {
 
     /** One line per state change and event, for reading with `adb logcat -s FishExample`. */
     private fun log(what: String, vararg fields: Pair<String, Any?>) {
-        Log.i("FishExample", "$what " + fields.joinToString(" ") { (key, value) -> "$key=$value" })
+        Log.i("FishExample", (listOf(what) + fields.map { (key, value) -> "$key=$value" }).joinToString(" "))
     }
 
     /** A command of a scripted check, which came from `adb` through [CommandActivity]. */

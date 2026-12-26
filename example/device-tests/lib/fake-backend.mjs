@@ -20,6 +20,7 @@ export async function startFakeBackend() {
   const requests = [];
   const held = new Set();
   const awaitingRelease = [];
+  let closing = false;
   const release = () => awaitingRelease.splice(0).forEach((answer) => answer());
   let roomConnections = 0;
   const hanging = createTcpServer((socket) => {
@@ -50,7 +51,11 @@ export async function startFakeBackend() {
       setTimeout(() => res.destroy(), HANG_MS).unref();
       return;
     }
-    if (agentId === "held") await new Promise((resolve) => awaitingRelease.push(resolve));
+    if (agentId === "held") {
+      await new Promise((resolve) => awaitingRelease.push(resolve));
+      // Let go because the server is closing: there is nothing left to answer with.
+      if (closing) return res.destroy();
+    }
     const room = agentId === "hanging" || agentId === "held" ? hanging : server;
     json(200, {
       transport: "livekit",
@@ -69,6 +74,7 @@ export async function startFakeBackend() {
     /** The server as the device reaches it. */
     url: `http://${HOST_FROM_DEVICE}:${server.address().port}`,
     close: async () => {
+      closing = true;
       release();
       server.closeAllConnections();
       for (const socket of held) socket.destroy();

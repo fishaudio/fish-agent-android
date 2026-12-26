@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- It may see the example app. Without this, Android 11 and later hide
+         the example from it, and the test would show only that. -->
+    <queries>
+        <package android:name="com.fishaudio.agent.example" />
+    </queries>
+
     <application android:label="Other app (device tests)">
         <!-- Exported for adb, which starts it in the tests. -->
         <activity

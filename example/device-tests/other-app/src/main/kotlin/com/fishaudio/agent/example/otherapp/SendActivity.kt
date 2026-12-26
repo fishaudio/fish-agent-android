@@ -1,6 +1,7 @@
 package com.fishaudio.agent.example.otherapp
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -30,6 +31,8 @@ class SendActivity : Activity() {
         "started"
     } catch (error: SecurityException) {
         "refused"
+    } catch (error: ActivityNotFoundException) {
+        "not-found"
     }
 
     private companion object {
