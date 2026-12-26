@@ -173,6 +173,34 @@ class SwitchedRoutesTest {
     }
 
     @Test
+    fun `the routes are told the same way on these versions`() {
+        val timer = FakeTimer()
+        val phone = SwitchedPhone(SPEAKER, EARPIECE, BLUETOOTH)
+        val reports = ArrayList<AudioRoutes>()
+        val session = AudioSession(phone, timer::later, reports::add)
+        val bluetooth = AudioOutputRoute.BLUETOOTH
+        val speaker = AudioOutputRoute.SPEAKER
+        val earpiece = AudioOutputRoute.EARPIECE
+
+        session.start(AudioOutputRoute.AUTO)
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        phone.has.add(WIRED_HEADSET)
+        phone.onRoutesChanged?.invoke()
+        session.route(AudioOutputRoute.SPEAKER)
+
+        assertEquals(
+            listOf(
+                AudioRoutes(bluetooth, linkedSetOf(bluetooth, speaker, earpiece)),
+                // The link did not come up.
+                AudioRoutes(speaker, linkedSetOf(bluetooth, speaker, earpiece)),
+                AudioRoutes(AudioOutputRoute.WIRED_HEADSET, linkedSetOf(bluetooth, AudioOutputRoute.WIRED_HEADSET, speaker)),
+                AudioRoutes(speaker, linkedSetOf(bluetooth, AudioOutputRoute.WIRED_HEADSET, speaker)),
+            ),
+            reports,
+        )
+    }
+
+    @Test
     fun `a headset turned off during the call stops its link and moves the call`() {
         val timer = FakeTimer()
         val phone = SwitchedPhone(SPEAKER, EARPIECE, BLUETOOTH).apply { linkUp = true }

@@ -60,7 +60,9 @@ public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
 	public synthetic fun <init> (Landroid/content/Context;Lcom/fishaudio/agent/SessionOptions;Lcom/fishaudio/agent/ConversationOptions;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun endSession (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getActiveAudioOutput ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getAudioOutput ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getAvailableAudioOutputs ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getEndReason ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getEvents ()Lkotlinx/coroutines/flow/SharedFlow;
 	public final fun getInputLevel ()Lkotlinx/coroutines/flow/StateFlow;
@@ -105,6 +107,14 @@ public final class com/fishaudio/agent/ConversationEvent$AgentResponseDelta : co
 	public final fun getDelta ()Ljava/lang/String;
 	public final fun getSegmentId ()Ljava/lang/String;
 	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/fishaudio/agent/ConversationEvent$AudioOutputChange : com/fishaudio/agent/ConversationEvent {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActiveAudioOutput ()Lcom/fishaudio/agent/audio/AudioOutputRoute;
+	public final fun getAvailableAudioOutputs ()Ljava/util/Set;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -514,9 +524,11 @@ public abstract interface class com/fishaudio/agent/audio/AudioFrameListener {
 
 public final class com/fishaudio/agent/audio/AudioOutputRoute : java/io/Serializable {
 	public static final field AUTO Lcom/fishaudio/agent/audio/AudioOutputRoute;
+	public static final field BLUETOOTH Lcom/fishaudio/agent/audio/AudioOutputRoute;
 	public static final field Companion Lcom/fishaudio/agent/audio/AudioOutputRoute$Companion;
 	public static final field EARPIECE Lcom/fishaudio/agent/audio/AudioOutputRoute;
 	public static final field SPEAKER Lcom/fishaudio/agent/audio/AudioOutputRoute;
+	public static final field WIRED_HEADSET Lcom/fishaudio/agent/audio/AudioOutputRoute;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getValue ()Ljava/lang/String;
 	public fun hashCode ()I

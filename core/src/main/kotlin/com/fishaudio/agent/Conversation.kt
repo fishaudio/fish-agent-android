@@ -7,6 +7,7 @@ import com.fishaudio.agent.internal.audio.FrameTap
 import com.fishaudio.agent.internal.audio.MeasuredLevel
 import com.fishaudio.agent.internal.audio.agentLevels
 import com.fishaudio.agent.internal.audio.microphoneLevels
+import com.fishaudio.agent.internal.audio.session.AudioRoutes
 import com.fishaudio.agent.internal.audio.session.CallAudioSession
 import com.fishaudio.agent.internal.platform.AndroidEnvironment
 import com.fishaudio.agent.internal.platform.CallSlot
@@ -81,6 +82,8 @@ public class Conversation internal constructor(
     private val _mode = MutableStateFlow(AgentMode.LISTENING)
     private val _micMuted = MutableStateFlow(false)
     private val _audioOutput = MutableStateFlow(options.audioOutput)
+    private val _activeAudioOutput = MutableStateFlow<AudioOutputRoute?>(null)
+    private val _availableAudioOutputs = MutableStateFlow<Set<AudioOutputRoute>>(emptySet())
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     private val _endReason = MutableStateFlow<EndReason?>(null)
 
@@ -105,8 +108,28 @@ public class Conversation internal constructor(
      */
     public val micMuted: StateFlow<Boolean> = _micMuted.asStateFlow()
 
-    /** The route that was asked for. It is not the device audio is playing on right now. */
+    /** The route that was asked for. Where the agent's voice plays right now is [activeAudioOutput]. */
     public val audioOutput: StateFlow<AudioOutputRoute> = _audioOutput.asStateFlow()
+
+    /**
+     * Where the agent's voice plays in the current call: `SPEAKER`,
+     * `EARPIECE`, `WIRED_HEADSET` or `BLUETOOTH`, never `AUTO`. `null` when
+     * there is no call, and for the first moment of one.
+     *
+     * It is the route the call's audio was last sent to. It differs from
+     * [audioOutput] when that is `AUTO`, and when the route that was asked
+     * for is not there: a call always plays somewhere.
+     */
+    public val activeAudioOutput: StateFlow<AudioOutputRoute?> = _activeAudioOutput.asStateFlow()
+
+    /**
+     * The routes the current call can play on, for a picker: what
+     * [setAudioOutput] takes right now, besides `AUTO`. They come in the
+     * order `AUTO` prefers them. A headset is in it while it is connected,
+     * `EARPIECE` on a phone that has one and no wired headset plugged in.
+     * Empty when there is no call.
+     */
+    public val availableAudioOutputs: StateFlow<Set<AudioOutputRoute>> = _availableAudioOutputs.asStateFlow()
 
     /**
      * The chat log of the current call, streaming entries included (see
@@ -367,7 +390,9 @@ public class Conversation internal constructor(
                         // A call hung up on by now shows nothing of its audio, and does not set the phone up for one.
                         if (call.phase == CallPhase.STARTING) {
                             // Before the transport connects, so that the phone is set up for a call when the agent's audio arrives.
-                            audioSession = environment.audioSession().also { it.start(_audioOutput.value) }
+                            audioSession = environment.audioSession().also { session ->
+                                session.start(_audioOutput.value) { routes -> scope.launch { onAudioRoutes(call, routes) } }
+                            }
                             // Before the agent's first sound, so the call never plays at another volume.
                             created.audio?.setAgentVolume(_outputVolume.value)
                             if (options.mutedSpeechDetection) {
@@ -499,6 +524,20 @@ public class Conversation internal constructor(
         _events.tryEmit(ConversationEvent.MutedSpeech(level))
     }
 
+    private fun onAudioRoutes(call: Call, routes: AudioRoutes) {
+        // Only for a call that still shows its audio: a report that was on
+        // its way when the call ended says nothing.
+        if (platformOwner !== call || (call.phase != CallPhase.STARTING && call.phase != CallPhase.LIVE)) return
+        showAudioRoutes(routes.active, routes.available)
+    }
+
+    private fun showAudioRoutes(active: AudioOutputRoute?, available: Set<AudioOutputRoute>) {
+        if (active == _activeAudioOutput.value && available == _availableAudioOutputs.value) return
+        _activeAudioOutput.value = active
+        _availableAudioOutputs.value = available
+        _events.tryEmit(ConversationEvent.AudioOutputChange(active, available))
+    }
+
     private fun upsertMessage(key: String, role: MessageRole, text: String, isFinal: Boolean) {
         val entry = ChatMessage(key, role, text, isFinal)
         val current = _messages.value
@@ -512,12 +551,13 @@ public class Conversation internal constructor(
         serviceRunning = environment.startCallService(notification)
     }
 
-    /** Stops showing [call]'s audio: its levels, its frames, its muted speech. Its room may still be on its way out. */
+    /** Stops showing [call]'s audio: its levels, its frames, its muted speech, its routes. Its room may still be on its way out. */
     private fun detachAudio(call: Call) {
         if (platformOwner !== call) return
         callAudio.value?.setMutedSpeechListener(null)
         callAudio.value = null
         feedFrameListeners()
+        showAudioRoutes(null, emptySet())
     }
 
     /**
@@ -637,9 +677,34 @@ public class Conversation internal constructor(
         scope.launch { liveSession?.interrupt() }
     }
 
-    /** Changes where the agent's voice plays, now and for later calls. */
+    /**
+     * Changes where the agent's voice plays, now and for later calls.
+     *
+     * During a call, a route that is not in [availableAudioOutputs] is not
+     * taken: [audioOutput] and [activeAudioOutput] stay as they are, and
+     * [events] has a [ConversationEvent.Error] with
+     * [FishAgentErrorCode.DEVICE_CHANGE_FAILED]. `AUTO` is always taken.
+     *
+     * Without a call any route is taken, for the next call. A call that
+     * starts with a route the phone does not have then, a headset that is
+     * not connected for one, plays where it can and moves to that route when
+     * it comes.
+     */
     public fun setAudioOutput(route: AudioOutputRoute) {
         scope.launch {
+            // Known once the call's audio session has reported its routes.
+            val inCall = _activeAudioOutput.value != null
+            if (inCall && route != AudioOutputRoute.AUTO && route !in _availableAudioOutputs.value) {
+                _events.tryEmit(
+                    ConversationEvent.Error(
+                        FishAgentException(
+                            FishAgentErrorCode.DEVICE_CHANGE_FAILED,
+                            "The call cannot play on $route right now. It can play on: ${_availableAudioOutputs.value.joinToString()}",
+                        ),
+                    ),
+                )
+                return@launch
+            }
             _audioOutput.value = route
             audioSession?.route(route)
         }

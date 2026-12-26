@@ -8,6 +8,7 @@ import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.session.AgentSession
 import com.fishaudio.agent.internal.session.SessionDependencies
 import com.fishaudio.agent.internal.session.SessionTokenResolver
+import com.fishaudio.agent.internal.audio.session.AudioRoutes
 import com.fishaudio.agent.internal.audio.session.CallAudioSession
 import com.fishaudio.agent.internal.transport.CallAudio
 import com.fishaudio.agent.internal.transport.CallTransport
@@ -217,9 +218,16 @@ internal class FakeCallAudio : CallAudio {
 /** A call's audio session, faked: what was asked of it, in order. */
 internal class FakeCallAudioSession : CallAudioSession {
     val asked = ArrayList<String>()
+    private var onRoutes: ((AudioRoutes) -> Unit)? = null
 
-    override fun start(route: AudioOutputRoute) {
+    override fun start(route: AudioOutputRoute, onRoutes: (AudioRoutes) -> Unit) {
         asked.add("start $route")
+        this.onRoutes = onRoutes
+    }
+
+    /** The session tells the call's routes, as it does when it has them and when they change. */
+    fun report(active: AudioOutputRoute?, vararg available: AudioOutputRoute) {
+        checkNotNull(onRoutes) { "the audio session was not started" }(AudioRoutes(active, linkedSetOf(*available)))
     }
 
     override fun route(route: AudioOutputRoute) {

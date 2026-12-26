@@ -131,7 +131,13 @@ object Settings {
     val audioOutput = ChoiceSetting(
         "audioOutput",
         "Audio output when a call starts",
-        listOf("auto" to "Auto", "speaker" to "Speaker", "earpiece" to "Earpiece"),
+        listOf(
+            "auto" to "Auto",
+            "speaker" to "Speaker",
+            "earpiece" to "Earpiece",
+            "wired_headset" to "Wired headset",
+            "bluetooth" to "Bluetooth",
+        ),
         default = "auto",
     )
     val echoCancellation = ChoiceSetting(

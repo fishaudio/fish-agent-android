@@ -181,6 +181,8 @@ class PublicTypesTest {
         assertEquals("speaker", AudioOutputRoute.SPEAKER.value)
         assertEquals("speaker", AudioOutputRoute.SPEAKER.toString())
         assertNotEquals(AudioOutputRoute.SPEAKER, AudioOutputRoute.EARPIECE)
+        assertEquals("wired_headset", AudioOutputRoute.WIRED_HEADSET.value)
+        assertEquals("bluetooth", AudioOutputRoute.BLUETOOTH.value)
 
         assertEquals("auto", EchoCancellationMode.AUTO.value)
         assertEquals("software", EchoCancellationMode.SOFTWARE.toString())

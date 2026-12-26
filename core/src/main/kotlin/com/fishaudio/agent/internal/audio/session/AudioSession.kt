@@ -15,6 +15,21 @@ private const val TAG = "FishAgent"
 internal const val ROUTE_TIMEOUT_MILLIS = 5_000L
 
 /**
+ * A call's routes as its audio session has them: the route it sent call
+ * audio to, and the routes that can be chosen, in the order `AUTO` prefers
+ * them.
+ */
+internal data class AudioRoutes(val active: AudioOutputRoute?, val available: Set<AudioOutputRoute>)
+
+/**
+ * The routes a call can be sent to when [available] is what the phone has.
+ * With a wired headset plugged in, a call does not play on the earpiece, as
+ * on a phone's own call screen.
+ */
+internal fun choosableRoutes(available: Set<RouteType>): Set<RouteType> =
+    if (RouteType.WIRED_HEADSET in available) available - RouteType.EARPIECE else available
+
+/**
  * The route call audio goes to when the app asked for [requested] and
  * [available] is what the phone has. Each requested route is an order of
  * preference, so that a call always plays somewhere: the loudspeaker on a
@@ -22,20 +37,28 @@ internal const val ROUTE_TIMEOUT_MILLIS = 5_000L
  * at all.
  */
 internal fun routeFor(requested: AudioOutputRoute, available: Set<RouteType>): RouteType? {
-    // With a wired headset plugged in, a call does not play on the earpiece, as on a phone's own call screen.
-    val choosable = if (RouteType.WIRED_HEADSET in available) available - RouteType.EARPIECE else available
+    val choosable = choosableRoutes(available)
     val order = when (requested) {
         AudioOutputRoute.SPEAKER -> SPEAKER_FIRST
         AudioOutputRoute.EARPIECE -> EARPIECE_FIRST
-        // AUTO, and any route this version does not know.
+        AudioOutputRoute.WIRED_HEADSET -> WIRED_FIRST
+        // AUTO and BLUETOOTH, and any route this version does not know.
         else -> HEADSET_FIRST
     }
     return order.firstOrNull { it in choosable }
 }
 
 private val HEADSET_FIRST = listOf(RouteType.BLUETOOTH, RouteType.WIRED_HEADSET, RouteType.SPEAKER, RouteType.EARPIECE)
+private val WIRED_FIRST = listOf(RouteType.WIRED_HEADSET, RouteType.BLUETOOTH, RouteType.SPEAKER, RouteType.EARPIECE)
 private val SPEAKER_FIRST = listOf(RouteType.SPEAKER, RouteType.BLUETOOTH, RouteType.WIRED_HEADSET, RouteType.EARPIECE)
 private val EARPIECE_FIRST = listOf(RouteType.EARPIECE, RouteType.BLUETOOTH, RouteType.WIRED_HEADSET, RouteType.SPEAKER)
+
+private fun RouteType.asOutput(): AudioOutputRoute = when (this) {
+    RouteType.SPEAKER -> AudioOutputRoute.SPEAKER
+    RouteType.EARPIECE -> AudioOutputRoute.EARPIECE
+    RouteType.WIRED_HEADSET -> AudioOutputRoute.WIRED_HEADSET
+    RouteType.BLUETOOTH -> AudioOutputRoute.BLUETOOTH
+}
 
 /**
  * The audio session of one call: it puts the phone in communication mode,
@@ -50,7 +73,12 @@ private val EARPIECE_FIRST = listOf(RouteType.EARPIECE, RouteType.BLUETOOTH, Rou
  * its tasks on. One session serves one call: [start], any number of [route],
  * [end].
  */
-internal class AudioSession(private val platform: AudioPlatform, private val later: Later) {
+internal class AudioSession(
+    private val platform: AudioPlatform,
+    private val later: Later,
+    /** Told the call's routes once the session has them, and each time they change. Called on the session's thread. */
+    private val onRoutes: (AudioRoutes) -> Unit = {},
+) {
     /** The phone's audio before the call. Set from [start] to [end]. */
     private var before: PhoneAudio? = null
 
@@ -60,14 +88,18 @@ internal class AudioSession(private val platform: AudioPlatform, private val lat
     private var selected: RouteType? = null
 
     /**
-     * Routes that took the request and then never carried call audio. They
-     * are left out of the choice until the phone loses them, a headset that
-     * is turned off for one, or the app asks for a route again.
+     * Routes Android did not take the request for, or that took it and then
+     * never carried call audio. They are left out of the choice until the
+     * phone loses them, a headset that is turned off for one, or the app
+     * asks for another route.
      */
     private val failed = EnumSet.noneOf(RouteType::class.java)
 
     /** Takes back the check of whether [selected] carries call audio. */
     private var cancelCheck: (() -> Unit)? = null
+
+    /** What [onRoutes] was last told. */
+    private var reported: AudioRoutes? = null
 
     /** Android's answer to the call's request for audio focus. `null` before [start] and after [end]. */
     var focus: AudioFocusAnswer? = null
@@ -107,17 +139,31 @@ internal class AudioSession(private val platform: AudioPlatform, private val lat
     private fun applyRoute() {
         if (before == null) return
         val available = attempt("read the audio routes") { platform.availableRoutes() } ?: return
+        val choosable = choosableRoutes(available)
         failed.retainAll(available)
-        val route = routeFor(requested, available - failed)
-        if (route == selected) return
-        stopChecking()
-        selected = route
-        if (route == null) return
-        val taken = attempt("route call audio to $route") { platform.select(route) }
-        if (taken == false) Log.w(TAG, "Android did not route call audio to $route")
-        if (taken == true && attempt("see whether $route carries call audio") { platform.isActive(route) } == false) {
+        val route = routeFor(requested, choosable - failed)
+        if (route != selected) {
+            stopChecking()
+            selected = route
+            if (route != null && !send(route)) return passOver(route)
+        }
+        val routes = AudioRoutes(selected?.asOutput(), HEADSET_FIRST.filter { it in choosable }.mapTo(LinkedHashSet()) { it.asOutput() })
+        if (routes != reported) {
+            reported = routes
+            onRoutes(routes)
+        }
+    }
+
+    /** Asks Android to play the call on [route]. `false` when Android did not take the request. */
+    private fun send(route: RouteType): Boolean {
+        if (attempt("route call audio to $route") { platform.select(route) } != true) {
+            Log.w(TAG, "Android did not route call audio to $route. The call moves to the next route.")
+            return false
+        }
+        if (attempt("see whether $route carries call audio") { platform.isActive(route) } == false) {
             cancelCheck = later(ROUTE_TIMEOUT_MILLIS) { giveUpOn(route) }
         }
+        return true
     }
 
     /** [route] had its time. If it still carries no call audio, the call moves to the next route in the order. */
@@ -126,6 +172,11 @@ internal class AudioSession(private val platform: AudioPlatform, private val lat
         if (before == null || selected != route) return
         if (attempt("see whether $route carries call audio") { platform.isActive(route) } != false) return
         Log.w(TAG, "$route did not carry call audio after $ROUTE_TIMEOUT_MILLIS ms. The call moves to the next route.")
+        passOver(route)
+    }
+
+    /** Leaves [route] out of the choice from here on, and sends the call to the next one in the order. */
+    private fun passOver(route: RouteType) {
         failed.add(route)
         applyRoute()
     }
@@ -141,6 +192,7 @@ internal class AudioSession(private val platform: AudioPlatform, private val lat
         stopChecking()
         selected = null
         failed.clear()
+        reported = null
         focus = null
         attempt("stop watching the audio routes") { platform.onRoutesChanged = null }
         attempt("give back the audio route") { platform.clearSelection() }

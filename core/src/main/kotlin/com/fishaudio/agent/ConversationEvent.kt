@@ -1,5 +1,6 @@
 package com.fishaudio.agent
 
+import com.fishaudio.agent.audio.AudioOutputRoute
 import java.util.Objects
 
 /**
@@ -167,6 +168,28 @@ public abstract class ConversationEvent internal constructor() {
         override fun hashCode(): Int = Objects.hash(level)
 
         override fun toString(): String = "MutedSpeech(level=$level)"
+    }
+
+    /**
+     * Where the agent's voice plays, or where it could, changed:
+     * [activeAudioOutput] and [availableAudioOutputs] are
+     * [Conversation.activeAudioOutput] and [Conversation.availableAudioOutputs]
+     * after the change. A headset that is connected or removed during a call
+     * is one such event. When a call ends, [activeAudioOutput] is `null`.
+     */
+    public class AudioOutputChange internal constructor(
+        public val activeAudioOutput: AudioOutputRoute?,
+        public val availableAudioOutputs: Set<AudioOutputRoute>,
+    ) : ConversationEvent() {
+        override fun equals(other: Any?): Boolean =
+            other is AudioOutputChange &&
+                activeAudioOutput == other.activeAudioOutput &&
+                availableAudioOutputs == other.availableAudioOutputs
+
+        override fun hashCode(): Int = Objects.hash(activeAudioOutput, availableAudioOutputs)
+
+        override fun toString(): String =
+            "AudioOutputChange(activeAudioOutput=$activeAudioOutput, availableAudioOutputs=$availableAudioOutputs)"
     }
 
     /** Something failed. It does not by itself mean the call ended; [Disconnect] says that. */
