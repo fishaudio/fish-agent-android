@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -230,6 +231,8 @@ internal class SwitchesPlatform(
         bluetoothLink = { held -> if (held) audioManager.startBluetoothSco() else audioManager.stopBluetoothSco() },
     )
 
+    private val makesPhoneCalls = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+
     /** Whether Android says the voice link to the headset is up. */
     private var linkUp = false
 
@@ -240,8 +243,7 @@ internal class SwitchesPlatform(
     }
 
     override fun availableRoutes(): Set<RouteType> =
-        audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .mapNotNullTo(EnumSet.noneOf(RouteType::class.java)) { switchedRouteTypeOf(it.type) }
+        switchedRouteTypes(audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }, makesPhoneCalls)
 
     override fun select(route: RouteType): Boolean {
         routes.select(route)

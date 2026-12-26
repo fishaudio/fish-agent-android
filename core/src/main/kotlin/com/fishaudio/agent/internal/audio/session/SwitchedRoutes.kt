@@ -1,6 +1,7 @@
 package com.fishaudio.agent.internal.audio.session
 
 import android.media.AudioDeviceInfo
+import java.util.EnumSet
 
 /**
  * How call audio is sent to a route on Android 7 to 11, where an app cannot
@@ -33,6 +34,22 @@ internal class SwitchedRoutes(
         linkHeld = held
         bluetoothLink(held)
     }
+}
+
+/**
+ * The routes a device with Android 7 to 11 has, from the
+ * `AudioDeviceInfo.TYPE_` values of its output devices.
+ *
+ * A device that makes phone calls has an earpiece whether or not Android
+ * lists one, which not every such device does. Taking an earpiece for there
+ * when it is not costs nothing: with both switches off Android plays the
+ * call where it can. Missing one that is there would put a call asked onto
+ * the earpiece on the loudspeaker.
+ */
+internal fun switchedRouteTypes(outputDeviceTypes: List<Int>, makesPhoneCalls: Boolean): Set<RouteType> {
+    val routes = outputDeviceTypes.mapNotNullTo(EnumSet.noneOf(RouteType::class.java), ::switchedRouteTypeOf)
+    if (makesPhoneCalls) routes.add(RouteType.EARPIECE)
+    return routes
 }
 
 /**

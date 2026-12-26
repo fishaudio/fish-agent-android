@@ -92,6 +92,26 @@ class SwitchedRoutesTest {
         assertNull(switchedRouteTypeOf(AudioDeviceInfo.TYPE_HDMI))
     }
 
+    @Test
+    fun `a device that makes phone calls has an earpiece, listed or not`() {
+        val speaker = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        val earpiece = AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+        assertEquals(setOf(SPEAKER, EARPIECE), switchedRouteTypes(listOf(speaker), makesPhoneCalls = true))
+        assertEquals("a tablet", setOf(SPEAKER), switchedRouteTypes(listOf(speaker), makesPhoneCalls = false))
+        assertEquals(
+            "a handheld without phone calls, with an earpiece Android lists",
+            setOf(SPEAKER, EARPIECE),
+            switchedRouteTypes(listOf(speaker, earpiece), makesPhoneCalls = false),
+        )
+        assertEquals(
+            setOf(SPEAKER, EARPIECE, WIRED_HEADSET, BLUETOOTH),
+            switchedRouteTypes(
+                listOf(speaker, earpiece, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP),
+                makesPhoneCalls = true,
+            ),
+        )
+    }
+
     // ---- a whole call on these versions: the audio session over the two switches ----
 
     /** A phone with Android 7 to 11, faked down to its two switches. */
