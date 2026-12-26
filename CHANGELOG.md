@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Changed, on Android 12 and later:** the SDK sets up the phone's audio for a call itself, where LiveKit's audio handling did it before. It puts the phone in communication mode, asks for audio focus and sends call audio to its route with Android's communication-device API, and it puts the phone back when the call ends. `AUTO`, `SPEAKER` and `EARPIECE` choose the same routes as before. Nothing changes on Android 7 to 11.
+- **Fixed, on Android 12 and later:** `setAudioOutput(AudioOutputRoute.AUTO)` during a call kept the call on the route it found at that moment, so a headset connected afterwards was not used. `AUTO` now follows headsets whenever it was chosen.
+
 ## 1.1.0
 
 A call's audio is now something an app can use: its levels, its PCM frames, the agent's volume, a notice when the user speaks into a muted microphone, and a choice of echo canceller. Client tools gain a fallback and can be removed. The API only adds to 1.0.0, so an app built against 1.0.0 needs no change to build and run with this release. One behaviour is different, listed below as **Changed**.

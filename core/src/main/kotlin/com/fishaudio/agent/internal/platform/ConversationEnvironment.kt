@@ -1,11 +1,14 @@
 package com.fishaudio.agent.internal.platform
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.fishaudio.agent.CallNotification
 import com.fishaudio.agent.FishAgentPermissions
 import com.fishaudio.agent.FishAgentSdk
 import com.fishaudio.agent.FishCallService
+import com.fishaudio.agent.internal.audio.session.AndroidAudioSession
+import com.fishaudio.agent.internal.audio.session.CallAudioSession
 import com.fishaudio.agent.internal.session.SessionTokenResolver
 import com.fishaudio.agent.internal.transport.TransportRegistry
 import com.fishaudio.agent.internal.util.UrlConnectionHttpClient
@@ -35,6 +38,13 @@ internal interface ConversationEnvironment {
     val transportRegistry: TransportRegistry
     fun hasMicrophonePermission(): Boolean
 
+    /**
+     * A fresh audio session for one call, where the SDK has its own: Android
+     * 12 and later. `null` on older versions, where the transport's technology
+     * still sets up the phone's audio for a call.
+     */
+    fun audioSession(): CallAudioSession?
+
     /** Returns false when the service could not be started; the call goes on without it. */
     fun startCallService(notification: CallNotification): Boolean
     fun stopCallService()
@@ -61,6 +71,9 @@ internal class AndroidEnvironment(context: Context) : ConversationEnvironment {
     )
 
     override fun hasMicrophonePermission(): Boolean = FishAgentPermissions.hasMicrophonePermission(context)
+
+    override fun audioSession(): CallAudioSession? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) AndroidAudioSession(context) else null
 
     override fun startCallService(notification: CallNotification): Boolean = FishCallService.start(context, notification)
 

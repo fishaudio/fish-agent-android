@@ -17,6 +17,7 @@ import com.twilio.audioswitch.AudioDevice
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.audio.AudioBufferCallback
 import io.livekit.android.audio.AudioSwitchHandler
+import io.livekit.android.audio.NoAudioHandler
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
@@ -50,6 +51,12 @@ internal class LiveKitRoomAdapter(
     scope: CoroutineScope,
     /** What this call changes in the audio device. It is built with the room and lives as long. */
     audioDevice: AudioDeviceSetup,
+    /**
+     * Whether LiveKit sets the phone's audio mode, asks for audio focus and
+     * routes call audio, as it does by itself. Without it LiveKit touches none
+     * of them, and [route] does nothing: the SDK's audio session has them.
+     */
+    handlesPhoneAudio: Boolean,
 ) : RoomAdapter, AudioRouter, CallAudio {
     private val work: CoroutineScope = scope + SupervisorJob(scope.coroutineContext.job)
 
@@ -59,6 +66,8 @@ internal class LiveKitRoomAdapter(
             audioOptions = AudioOptions(
                 // A voice call: communication audio mode, voice-call stream, speech attributes.
                 audioOutputType = AudioType.CallAudioType(),
+                // `null` is LiveKit's own handler, the audio switch.
+                audioHandler = if (handlesPhoneAudio) null else NoAudioHandler(),
                 javaAudioDeviceModuleCustomizer = customizer(audioDevice),
             ),
         ),
@@ -179,9 +188,10 @@ internal class LiveKitRoomAdapter(
     }
 
     /**
-     * Routes call audio through LiveKit's audio switch. The preference order
-     * applies from the next device change on (and before the call starts);
-     * selecting the first available device of that order applies it now.
+     * Routes call audio through LiveKit's audio switch, in a room that has
+     * one. The preference order applies from the next device change on (and
+     * before the call starts); selecting the first available device of that
+     * order applies it now.
      */
     override fun route(route: AudioOutputRoute) {
         val handler = room.audioHandler as? AudioSwitchHandler ?: return
