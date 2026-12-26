@@ -43,6 +43,12 @@ android {
             // The tests of the API file and of the source layout read these.
             it.inputs.file(file("api/core.api"))
             it.inputs.dir(file("src/main/kotlin"))
+            // The tests of the version and of the docs' links read these.
+            it.inputs.files(
+                rootProject.files("gradle.properties", "README.md", "CONTRIBUTING.md", "RELEASING.md", "CHANGELOG.md"),
+                rootProject.files("example/README.md", "example/app/build.gradle.kts"),
+                rootProject.fileTree("docs") { include("*.md") },
+            )
         }
     }
 }
