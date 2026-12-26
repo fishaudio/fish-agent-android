@@ -35,8 +35,14 @@ android {
         // android.util.Log is a stub on the JVM; let it return defaults instead of throwing.
         unitTests.isReturnDefaultValues = true
         unitTests.all {
-            // Tests read gradle.properties to check the version reached the code.
+            // Tests read gradle.properties to check the version reached the code, and find the repository's pages from it:
+            // the version the docs name, and the links between them.
             it.systemProperty("fishAgent.versionFile", rootProject.file("gradle.properties").path)
+            it.inputs.files(
+                rootProject.files("gradle.properties", "README.md", "CONTRIBUTING.md", "RELEASING.md", "CHANGELOG.md"),
+                rootProject.files("example/README.md", "example/app/build.gradle.kts"),
+                rootProject.fileTree("docs") { include("*.md") },
+            )
             // The conformance fixtures shared with the other SDKs, copied by scripts/sync-fixtures.sh.
             it.systemProperty("fishAgent.fixtures", file("src/test/resources/fixtures").path)
             it.inputs.dir(file("src/test/resources/fixtures"))
