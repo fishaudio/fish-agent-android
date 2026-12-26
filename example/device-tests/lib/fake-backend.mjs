@@ -7,6 +7,8 @@
 //   hanging      a session whose room accepts the connection and says nothing
 //                for a while, so the call stays connecting
 //   slow         no answer for a while, so the session request stays on its way
+//   held         no answer until the test calls release(), then a session in
+//                the hanging room
 import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { HOST_FROM_DEVICE } from "./device.mjs";
@@ -17,6 +19,9 @@ const HANG_MS = 15_000;
 export async function startFakeBackend() {
   const requests = [];
   const held = new Set();
+  const awaitingRelease = [];
+  let closing = false;
+  const release = () => awaitingRelease.splice(0).forEach((answer) => answer());
   let roomConnections = 0;
   const hanging = createTcpServer((socket) => {
     roomConnections++;
@@ -46,10 +51,16 @@ export async function startFakeBackend() {
       setTimeout(() => res.destroy(), HANG_MS).unref();
       return;
     }
+    if (agentId === "held") {
+      await new Promise((resolve) => awaitingRelease.push(resolve));
+      // Let go because the server is closing: there is nothing left to answer with.
+      if (closing) return res.destroy();
+    }
+    const room = agentId === "hanging" || agentId === "held" ? hanging : server;
     json(200, {
       transport: "livekit",
       session_id: "device-test",
-      livekit_url: `ws://${HOST_FROM_DEVICE}:${(agentId === "hanging" ? hanging : server).address().port}`,
+      livekit_url: `ws://${HOST_FROM_DEVICE}:${room.address().port}`,
       token: "not-a-token",
     });
   });
@@ -58,9 +69,13 @@ export async function startFakeBackend() {
     requests,
     /** How many times a device has started to join the hanging room. */
     roomConnections: () => roomConnections,
+    /** Answers the requests for the agent `held`. */
+    release,
     /** The server as the device reaches it. */
     url: `http://${HOST_FROM_DEVICE}:${server.address().port}`,
     close: async () => {
+      closing = true;
+      release();
       server.closeAllConnections();
       for (const socket of held) socket.destroy();
       await Promise.all([server, hanging].map((it) => new Promise((resolve) => it.close(resolve))));

@@ -36,14 +36,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.fishaudio.agent.ChatMessage
 import com.fishaudio.agent.Conversation
 import com.fishaudio.agent.ConversationEvent
-import com.fishaudio.agent.ConversationStartCancelledException
 import com.fishaudio.agent.ConversationStatus
-import com.fishaudio.agent.ExperimentalFishAgentApi
 import com.fishaudio.agent.FishAgentException
 import com.fishaudio.agent.FishAgentPermissions
 import com.fishaudio.agent.MessageRole
-import com.fishaudio.agent.SessionAuth
-import com.fishaudio.agent.SessionOptions
 import com.fishaudio.agent.audio.AudioFrame
 import com.fishaudio.agent.audio.AudioFrameListener
 import com.fishaudio.agent.audio.AudioOutputRoute
@@ -59,7 +55,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.yield
 
 /**
  * One screen for a call: start it, talk or type, hang up, and try what the SDK
@@ -116,16 +111,22 @@ class MainActivity : ComponentActivity() {
                 delay(100)
             }
         }
-        // Only for a fresh start: a recreated Activity gets the same intent again.
+        // The ViewModel keeps the error, so an Activity made by a rotation shows it too.
+        lifecycleScope.launch {
+            model.error.collect { error ->
+                errorView.text = error?.message.orEmpty()
+                errorView.visibility = if (error == null) View.GONE else View.VISIBLE
+                if (error != null) log("shown-error", "message" to error.message)
+            }
+        }
         if (savedInstanceState == null) {
             log("launch", "mutedSpeechDetection" to model.mutedSpeechDetection)
-            handleAutomation(intent)
+        } else {
+            // After a rotation, for one.
+            log("recreated")
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleAutomation(intent)
+        // Last: a command may be waiting already, and runs at once.
+        lifecycleScope.launch { Commands.incoming.collect(::run) }
     }
 
     // ---- the call ----
@@ -133,6 +134,10 @@ class MainActivity : ComponentActivity() {
     /**
      * Starts a call the way the settings say, or the way a scripted check asks
      * for. [byHand] is a tap on the screen, which may be answered with a dialog.
+     *
+     * Only what needs an Activity happens here: the questions to the user.
+     * The request for a session and the start are the ViewModel's, where a
+     * rotation does not end them.
      */
     private fun startCall(
         microphone: Boolean = settings[Settings.microphone],
@@ -142,93 +147,14 @@ class MainActivity : ComponentActivity() {
     ) {
         lifecycleScope.launch {
             showError(null)
-            try {
-                // Android 13 and later show the call notification only when the app may post notifications.
-                if (byHand) askForNotificationsOnce()
-                // The SDK does not ask for the microphone permission itself.
-                if (microphone && !FishAgentPermissions.requestMicrophonePermission(this@MainActivity)) {
-                    showError("The microphone permission is needed for a voice call.")
-                    return@launch
-                }
-                val auth = sessionAuth(source, parameters)
-                conversationForNextCall().startSession(auth, callOptions(source, parameters, microphone))
-            } catch (_: ConversationStartCancelledException) {
-                // Hung up while the call was starting. Nothing to show.
-            } catch (error: FishAgentException) {
-                showError("${error.code.value}: ${error.message}")
-            } catch (error: Exception) {
-                showError(error.message ?: error.toString())
+            // Android 13 and later show the call notification only when the app may post notifications.
+            if (byHand) askForNotificationsOnce()
+            // The SDK does not ask for the microphone permission itself.
+            if (microphone && !FishAgentPermissions.requestMicrophonePermission(this@MainActivity)) {
+                showError("The microphone permission is needed for a voice call.")
+                return@launch
             }
-        }
-    }
-
-    /**
-     * What the SDK starts the call from: a session token from your backend,
-     * or the ID of a public agent, which needs no backend. Anyone with that ID
-     * can start sessions, so prefer a backend for an app with signed-in users.
-     */
-    private suspend fun sessionAuth(source: SessionSource, parameters: SessionParameters): SessionAuth =
-        when (source) {
-            is SessionSource.Backend -> SessionAuth.Token(fetchSessionToken(source, parameters))
-            is SessionSource.ApiKey -> SessionAuth.Token(createSession(source, parameters))
-            is SessionSource.PublicAgent -> {
-                require(source.agentId.isNotEmpty()) { "There is no agent ID. Type one in the settings." }
-                SessionAuth.AgentId(source.agentId)
-            }
-        }
-
-    /**
-     * The options of one call. With a token, only the microphone and the
-     * client tools are the app's to choose: the backend chose the rest when it
-     * created the session. For a public agent the SDK creates the session, so
-     * the rest is given here. `origin` is only for an agent that restricts
-     * origins; the option is experimental, so using it is opted into.
-     */
-    @OptIn(ExperimentalFishAgentApi::class)
-    private fun callOptions(
-        source: SessionSource,
-        parameters: SessionParameters,
-        microphone: Boolean,
-    ): SessionOptions.Builder.() -> Unit = {
-        this.microphone = microphone
-        settings.clientToolTimeout()?.let { clientToolTimeout = it }
-        if (source is SessionSource.PublicAgent) {
-            serverUrl = source.serverUrl
-            origin = source.origin
-            parameters.applyTo(this)
-        }
-    }
-
-    /**
-     * The Conversation to start a call on. When the settings made it a new
-     * one, the screen moves over to it first: events are not replayed, and the
-     * first ones of the call would otherwise be gone.
-     */
-    private suspend fun conversationForNextCall(): Conversation {
-        val before = conversation
-        val next = model.forNextCall()
-        if (next !== before) yield()
-        return next
-    }
-
-    /** Hangs up and calls again at once, the way a "call again" button would. */
-    private fun restartCall() {
-        lifecycleScope.launch {
-            showError(null)
-            try {
-                val source = settings.sessionSource()
-                val parameters = settings.sessionParameters()
-                val microphone = settings[Settings.microphone]
-                // The session first, so that the new call starts right behind the end of the old one.
-                val auth = sessionAuth(source, parameters)
-                conversation.endSession()
-                conversationForNextCall().startSession(auth, callOptions(source, parameters, microphone))
-            } catch (_: ConversationStartCancelledException) {
-            } catch (error: FishAgentException) {
-                showError("${error.code.value}: ${error.message}")
-            } catch (error: Exception) {
-                showError(error.message ?: error.toString())
-            }
+            model.startCall(microphone, source, parameters)
         }
     }
 
@@ -477,14 +403,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showError(message: String?) {
-        errorView.text = message.orEmpty()
-        errorView.visibility = if (message == null) View.GONE else View.VISIBLE
-        if (message != null) {
-            log("shown-error", "message" to message)
-            model.note("error shown: $message")
-        }
-    }
+    private fun showError(message: String?) = model.showError(message)
 
     // ---- layout ----
 
@@ -523,7 +442,7 @@ class MainActivity : ComponentActivity() {
                 else -> startCall(byHand = true)
             }
         }
-        againButton = button("Call again", narrow = true) { restartCall() }
+        againButton = button("Call again", narrow = true) { model.restartCall() }
         muteButton = button("Mute", narrow = true) { setMuted(!conversation.micMuted.value) }
         // Stops the agent's current reply.
         interruptButton = button("Interrupt", narrow = true) { conversation.interrupt() }
@@ -686,21 +605,13 @@ class MainActivity : ComponentActivity() {
 
     /** One line per state change and event, for reading with `adb logcat -s FishExample`. */
     private fun log(what: String, vararg fields: Pair<String, Any?>) {
-        Log.i("FishExample", "$what " + fields.joinToString(" ") { (key, value) -> "$key=$value" })
+        Log.i("FishExample", (listOf(what) + fields.map { (key, value) -> "$key=$value" }).joinToString(" "))
     }
 
-    /**
-     * Lets `adb` drive the app, so a call can be checked without touching the
-     * screen (see the README):
-     *
-     *     adb shell am start -n com.fishaudio.agent.example/.MainActivity --es cmd start
-     *
-     * Only in builds made with automation on (debug builds by default).
-     */
-    private fun handleAutomation(intent: Intent?) {
-        if (!BuildConfig.AUTOMATION) return
-        val command = intent?.getStringExtra("cmd") ?: return
-        val text = intent.getStringExtra("text")
+    /** A command of a scripted check, which came from `adb` through [CommandActivity]. */
+    private fun run(sent: Command) {
+        val command = sent.name
+        val text = sent.text
         // A key is not for the log.
         log("cmd", "cmd" to command, "text" to if (command == "start-key") "…" else text)
         // text is "first|second|third"; an empty or missing part is none.
@@ -721,7 +632,7 @@ class MainActivity : ComponentActivity() {
                 parameters = SessionParameters(),
             )
             "hangup" -> endCall()
-            "restart" -> restartCall()
+            "restart" -> model.restartCall()
             "mute" -> setMuted(true)
             "unmute" -> setMuted(false)
             "msg" -> conversation.sendUserMessage(text.orEmpty())
