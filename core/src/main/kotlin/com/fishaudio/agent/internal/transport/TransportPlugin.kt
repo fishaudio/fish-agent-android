@@ -30,11 +30,13 @@ internal class CaptureOptions(
 
 /**
  * What one call gets from a plugin: its transport, the handle that routes its
- * audio and, when the plugin's technology gives access to samples, its audio.
+ * audio when the plugin does that, and, when the plugin's technology gives
+ * access to samples, its audio.
  */
 internal class CallTransport(
     val transport: Transport,
-    val router: AudioRouter,
+    /** `null` when the plugin was asked for no route: the SDK's audio session routes the call. */
+    val router: AudioRouter?,
     /** `null` when the plugin has no access to PCM. Everything built on it then stays quiet, without an error. */
     val audio: CallAudio? = null,
 )
@@ -44,6 +46,13 @@ internal interface TransportPlugin {
     /** The value of `transport` in the session tokens this plugin serves. */
     val name: String
 
-    /** A fresh transport for one call, with its audio already routed to [route] and its microphone set up as [capture] says. */
-    fun createTransport(route: AudioOutputRoute, capture: CaptureOptions): CallTransport
+    /**
+     * A fresh transport for one call, with its microphone set up as [capture] says.
+     *
+     * With a [route], the plugin's technology sets up the phone's audio for the
+     * call and has it routed there already. With `null`, the SDK's audio session
+     * does all of that, and the plugin leaves the phone's audio mode, audio focus
+     * and route alone.
+     */
+    fun createTransport(route: AudioOutputRoute?, capture: CaptureOptions): CallTransport
 }

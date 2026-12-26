@@ -1,0 +1,389 @@
+package com.fishaudio.agent.internal.audio.session
+
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import com.fishaudio.agent.audio.AudioOutputRoute
+import com.fishaudio.agent.internal.audio.session.RouteType.BLUETOOTH
+import com.fishaudio.agent.internal.audio.session.RouteType.EARPIECE
+import com.fishaudio.agent.internal.audio.session.RouteType.SPEAKER
+import com.fishaudio.agent.internal.audio.session.RouteType.WIRED_HEADSET
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** A phone's audio, faked: what it is set to, and every change asked of it in order. */
+internal class FakeAudioPlatform(vararg routes: RouteType = arrayOf(SPEAKER, EARPIECE)) : AudioPlatform {
+    val log = ArrayList<String>()
+
+    /** What the phone has. Change it with [connect] and [remove] during a call. */
+    private val routes = routes.toMutableSet()
+
+    /** Where call audio was last sent, until it is given back. */
+    var selected: RouteType? = null
+        private set
+    var hasFocus = false
+        private set
+    var focusAnswer = AudioFocusAnswer.GRANTED
+
+    /** Routes Android does not take a request for. */
+    val refused = HashSet<RouteType>()
+
+    /** Steps that throw, by the name they are logged under. */
+    val failing = HashSet<String>()
+
+    private fun step(name: String) {
+        log.add(name)
+        if (name.substringBefore(' ') in failing) throw IllegalStateException("$name failed")
+    }
+
+    override var mode: Int = AudioManager.MODE_NORMAL
+        set(value) {
+            step("mode $value")
+            field = value
+        }
+
+    override var microphoneMuted: Boolean = false
+        set(value) {
+            step("microphoneMuted $value")
+            field = value
+        }
+
+    override var speakerphoneOn: Boolean = false
+        set(value) {
+            step("speakerphoneOn $value")
+            field = value
+        }
+
+    override fun requestFocus(): AudioFocusAnswer {
+        step("requestFocus")
+        hasFocus = focusAnswer == AudioFocusAnswer.GRANTED
+        return focusAnswer
+    }
+
+    override fun abandonFocus() {
+        step("abandonFocus")
+        hasFocus = false
+    }
+
+    override fun availableRoutes(): Set<RouteType> = routes.toSet()
+
+    override fun select(route: RouteType): Boolean {
+        step("select $route")
+        if (route in refused) return false
+        selected = route
+        return true
+    }
+
+    override fun clearSelection() {
+        step("clearSelection")
+        selected = null
+    }
+
+    override var onRoutesChanged: (() -> Unit)? = null
+
+    fun connect(route: RouteType) {
+        routes.add(route)
+        onRoutesChanged?.invoke()
+    }
+
+    fun remove(route: RouteType) {
+        routes.remove(route)
+        onRoutesChanged?.invoke()
+    }
+
+    /** What was asked of the phone since the last call of this. */
+    fun takeLog(): List<String> = log.toList().also { log.clear() }
+}
+
+class AudioSessionTest {
+    private val auto = AudioOutputRoute.AUTO
+    private val speaker = AudioOutputRoute.SPEAKER
+    private val earpiece = AudioOutputRoute.EARPIECE
+
+    // ---- which route ----
+
+    @Test
+    fun `AUTO is a headset when one is connected, otherwise the loudspeaker`() {
+        assertEquals(SPEAKER, routeFor(auto, setOf(SPEAKER, EARPIECE)))
+        assertEquals(WIRED_HEADSET, routeFor(auto, setOf(SPEAKER, EARPIECE, WIRED_HEADSET)))
+        assertEquals(BLUETOOTH, routeFor(auto, setOf(SPEAKER, EARPIECE, BLUETOOTH)))
+        assertEquals("Bluetooth before a cable", BLUETOOTH, routeFor(auto, setOf(SPEAKER, EARPIECE, WIRED_HEADSET, BLUETOOTH)))
+        assertEquals("a phone with no loudspeaker", EARPIECE, routeFor(auto, setOf(EARPIECE)))
+    }
+
+    @Test
+    fun `SPEAKER is the loudspeaker even with a headset connected`() {
+        assertEquals(SPEAKER, routeFor(speaker, setOf(SPEAKER, EARPIECE)))
+        assertEquals(SPEAKER, routeFor(speaker, setOf(SPEAKER, EARPIECE, WIRED_HEADSET, BLUETOOTH)))
+        assertEquals("without a loudspeaker the call still plays", BLUETOOTH, routeFor(speaker, setOf(EARPIECE, BLUETOOTH)))
+    }
+
+    @Test
+    fun `EARPIECE is the earpiece, and what a phone has when it has none`() {
+        assertEquals(EARPIECE, routeFor(earpiece, setOf(SPEAKER, EARPIECE)))
+        assertEquals(EARPIECE, routeFor(earpiece, setOf(SPEAKER, EARPIECE, BLUETOOTH)))
+        assertEquals("a tablet", SPEAKER, routeFor(earpiece, setOf(SPEAKER)))
+        assertEquals("a tablet with a headset", BLUETOOTH, routeFor(earpiece, setOf(SPEAKER, BLUETOOTH)))
+    }
+
+    @Test
+    fun `the earpiece is no choice while a wired headset is plugged in`() {
+        assertEquals(WIRED_HEADSET, routeFor(earpiece, setOf(SPEAKER, EARPIECE, WIRED_HEADSET)))
+        assertEquals(WIRED_HEADSET, routeFor(speaker, setOf(EARPIECE, WIRED_HEADSET)))
+    }
+
+    @Test
+    fun `a route this version does not know is routed like AUTO, and no route is no choice`() {
+        val unknown = AudioOutputRoute::class.java.getDeclaredConstructor(String::class.java)
+            .apply { isAccessible = true }
+            .newInstance("somewhere-new")
+        assertEquals(BLUETOOTH, routeFor(unknown, setOf(SPEAKER, EARPIECE, BLUETOOTH)))
+        assertNull(routeFor(auto, emptySet()))
+    }
+
+    @Test
+    fun `Android's devices map to the four route types`() {
+        assertEquals(SPEAKER, routeTypeOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+        assertEquals(EARPIECE, routeTypeOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
+        for (wired in listOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)) {
+            assertEquals("device type $wired", WIRED_HEADSET, routeTypeOf(wired))
+        }
+        val bluetooth = listOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        )
+        for (type in bluetooth) assertEquals("device type $type", BLUETOOTH, routeTypeOf(type))
+        // Not a route of a call's own: the telephony network, a TV over HDMI.
+        assertNull(routeTypeOf(AudioDeviceInfo.TYPE_TELEPHONY))
+        assertNull(routeTypeOf(AudioDeviceInfo.TYPE_HDMI))
+    }
+
+    // ---- a call ----
+
+    @Test
+    fun `a start sets the phone up for a call, in the order Android needs`() {
+        val phone = FakeAudioPlatform()
+        val session = AudioSession(phone)
+
+        session.start(speaker)
+
+        assertEquals(
+            listOf("microphoneMuted false", "requestFocus", "mode ${AudioManager.MODE_IN_COMMUNICATION}", "select SPEAKER"),
+            phone.takeLog(),
+        )
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, phone.mode)
+        assertEquals(SPEAKER, phone.selected)
+        assertTrue(phone.hasFocus)
+        assertEquals(AudioFocusAnswer.GRANTED, session.focus)
+    }
+
+    @Test
+    fun `each requested route is sent where the phone has it`() {
+        val phone = FakeAudioPlatform(SPEAKER, EARPIECE, BLUETOOTH)
+        val session = AudioSession(phone)
+
+        session.start(auto)
+        assertEquals(BLUETOOTH, phone.selected)
+        session.route(speaker)
+        assertEquals(SPEAKER, phone.selected)
+        session.route(earpiece)
+        assertEquals(EARPIECE, phone.selected)
+        session.route(auto)
+        assertEquals(BLUETOOTH, phone.selected)
+    }
+
+    @Test
+    fun `a route that is already where call audio goes is not asked for again`() {
+        val phone = FakeAudioPlatform()
+        val session = AudioSession(phone)
+        session.start(auto)
+        phone.takeLog()
+
+        // No headset: AUTO is the loudspeaker already.
+        session.route(speaker)
+        session.route(auto)
+
+        assertEquals(emptyList<String>(), phone.takeLog())
+    }
+
+    @Test
+    fun `a headset connected or removed during a call moves AUTO`() {
+        val phone = FakeAudioPlatform()
+        val session = AudioSession(phone)
+        session.start(auto)
+        assertEquals(SPEAKER, phone.selected)
+
+        phone.connect(WIRED_HEADSET)
+        assertEquals(WIRED_HEADSET, phone.selected)
+        phone.connect(BLUETOOTH)
+        assertEquals(BLUETOOTH, phone.selected)
+        phone.remove(BLUETOOTH)
+        assertEquals(WIRED_HEADSET, phone.selected)
+        phone.remove(WIRED_HEADSET)
+        assertEquals(SPEAKER, phone.selected)
+    }
+
+    @Test
+    fun `AUTO chosen during a call follows headsets from then on`() {
+        val phone = FakeAudioPlatform()
+        val session = AudioSession(phone)
+        session.start(speaker)
+        session.route(auto)
+
+        phone.connect(BLUETOOTH)
+
+        assertEquals(BLUETOOTH, phone.selected)
+    }
+
+    @Test
+    fun `a headset does not move a call on the loudspeaker`() {
+        val phone = FakeAudioPlatform()
+        val session = AudioSession(phone)
+        session.start(speaker)
+        phone.takeLog()
+
+        phone.connect(BLUETOOTH)
+        phone.remove(BLUETOOTH)
+
+        assertEquals(emptyList<String>(), phone.takeLog())
+        assertEquals(SPEAKER, phone.selected)
+    }
+
+    @Test
+    fun `a call on the earpiece moves to a wired headset and back`() {
+        val phone = FakeAudioPlatform()
+        val session = AudioSession(phone)
+        session.start(earpiece)
+        assertEquals(EARPIECE, phone.selected)
+
+        phone.connect(WIRED_HEADSET)
+        assertEquals(WIRED_HEADSET, phone.selected)
+        phone.remove(WIRED_HEADSET)
+        assertEquals(EARPIECE, phone.selected)
+    }
+
+    // ---- audio focus ----
+
+    @Test
+    fun `a call runs whatever Android answers to the focus request`() {
+        for (answer in listOf(AudioFocusAnswer.REFUSED, AudioFocusAnswer.DELAYED)) {
+            val phone = FakeAudioPlatform()
+            phone.focusAnswer = answer
+            val session = AudioSession(phone)
+
+            session.start(auto)
+
+            assertEquals("the answer is kept", answer, session.focus)
+            assertEquals("$answer: the phone is set up all the same", AudioManager.MODE_IN_COMMUNICATION, phone.mode)
+            assertEquals(SPEAKER, phone.selected)
+        }
+    }
+
+    // ---- the end of a call ----
+
+    @Test
+    fun `the end puts the phone back as it was`() {
+        val phone = FakeAudioPlatform()
+        // A phone that is not in its plain state, so that putting back differs from resetting.
+        phone.mode = AudioManager.MODE_RINGTONE
+        phone.microphoneMuted = true
+        phone.speakerphoneOn = true
+        phone.takeLog()
+        val session = AudioSession(phone)
+        session.start(auto)
+        assertFalse("a call needs the microphone", phone.microphoneMuted)
+        phone.takeLog()
+
+        session.end()
+
+        assertEquals(
+            listOf("clearSelection", "mode ${AudioManager.MODE_RINGTONE}", "microphoneMuted true", "speakerphoneOn true", "abandonFocus"),
+            phone.takeLog(),
+        )
+        assertNull(phone.selected)
+        assertFalse(phone.hasFocus)
+        assertNull(session.focus)
+        assertNull("nobody is told about headsets anymore", phone.onRoutesChanged)
+    }
+
+    @Test
+    fun `nothing is asked of the phone before the start or after the end`() {
+        val phone = FakeAudioPlatform()
+        val session = AudioSession(phone)
+
+        session.route(speaker)
+        session.end()
+        assertEquals("before the start", emptyList<String>(), phone.takeLog())
+
+        session.start(auto)
+        session.start(speaker)
+        assertEquals("a second start changes nothing", SPEAKER, phone.selected)
+        assertEquals(1, phone.takeLog().count { it == "requestFocus" })
+
+        session.end()
+        phone.takeLog()
+        session.end()
+        session.route(earpiece)
+        phone.connect(BLUETOOTH)
+        assertEquals("after the end", emptyList<String>(), phone.takeLog())
+    }
+
+    // ---- what Android refuses ----
+
+    @Test
+    fun `a route Android does not take leaves the call running`() {
+        val phone = FakeAudioPlatform(SPEAKER, EARPIECE, BLUETOOTH)
+        phone.refused.add(BLUETOOTH)
+        val session = AudioSession(phone)
+
+        session.start(auto)
+
+        assertNull(phone.selected)
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, phone.mode)
+        // Not asked for over and over: the next change of routes that changes the choice asks again.
+        phone.takeLog()
+        phone.connect(WIRED_HEADSET)
+        assertEquals(emptyList<String>(), phone.takeLog())
+        phone.remove(BLUETOOTH)
+        assertEquals(WIRED_HEADSET, phone.selected)
+    }
+
+    @Test
+    fun `a step that fails does not stop the ones after it`() {
+        val steps = listOf("microphoneMuted", "requestFocus", "mode", "select", "clearSelection", "speakerphoneOn", "abandonFocus")
+        for (failing in steps) {
+            val phone = FakeAudioPlatform()
+            phone.failing.add(failing)
+            val session = AudioSession(phone)
+
+            session.start(speaker)
+            session.end()
+
+            val asked = phone.takeLog().map { it.substringBefore(' ') }
+            assertEquals(
+                "with $failing failing, every step of a call is still made",
+                listOf(
+                    "microphoneMuted", "requestFocus", "mode", "select",
+                    "clearSelection", "mode", "microphoneMuted", "speakerphoneOn", "abandonFocus",
+                ),
+                asked,
+            )
+        }
+    }
+
+    @Test
+    fun `a focus request that fails counts as refused`() {
+        val phone = FakeAudioPlatform()
+        phone.failing.add("requestFocus")
+        val session = AudioSession(phone)
+
+        session.start(auto)
+
+        assertEquals(AudioFocusAnswer.REFUSED, session.focus)
+        assertEquals(SPEAKER, phone.selected)
+    }
+}

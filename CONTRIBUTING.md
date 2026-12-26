@@ -15,7 +15,7 @@ The tests run on the JVM. They include:
 
 They run on an Android emulator in CI ([`device-tests.yml`](.github/workflows/device-tests.yml)), on Android 7.0 and 16. They cover what the JVM tests cannot.
 
-- [`core/src/androidTest`](core/src/androidTest) runs the SDK against the real system. It reads the merged manifest, puts the call service in the foreground, and fails a start with the real LiveKit room.
+- [`core/src/androidTest`](core/src/androidTest) runs the SDK against the real system. It reads the merged manifest, puts the call service in the foreground, fails a start with the real LiveKit room, and on Android 12 and later sets the phone's audio up for a call and puts it back.
 - [`example/device-tests`](example/device-tests) drives the example app through `adb`, in its debug and its minified release build. A local server stands in for the Fish API, so the tests need no backend and no key.
 
 Every pull request runs them. With write access to the repository, you can also run them on a branch and read the result:
@@ -55,6 +55,7 @@ These rules keep the inside free to change.
 
 - **Names under `com.fishaudio.agent.internal` can change at any time.** A name that something outside the SDK holds on to stays out of that package, even when the class is internal. `FishCallService` is one, since its name is in every app's merged manifest.
 - **Only `internal/transport/livekit` imports LiveKit.** A test checks it. The session talks to the interfaces in `internal/transport`, and no LiveKit type is in the public API.
+- **Only `internal/audio/session` uses Android's `AudioManager`.** A test checks it. The phone's audio mode, audio focus and the route of call audio belong to the audio session, whose logic runs in JVM tests against a fake of the phone. On Android 12 and later the audio session is the SDK's own, and LiveKit is given an audio handler that does nothing. On Android 7 to 11 LiveKit's audio handling still does that work.
 - **A call's transport is found by name.** A session token names its transport, and `TransportRegistry` maps that name to a plugin. LiveKit is the plugin for `livekit`, and only the registry names it, which a test checks. Another transport is one more plugin and one more entry there.
 
 Comments in the sources that name `packages/…` or `docs/protocol.md` mean files in [fish-agent-sdk](https://github.com/fishaudio/fish-agent-sdk): the TypeScript SDK this one is ported from, and the protocol it follows.

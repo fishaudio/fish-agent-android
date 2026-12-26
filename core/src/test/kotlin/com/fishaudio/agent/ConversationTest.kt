@@ -3,9 +3,11 @@ package com.fishaudio.agent
 import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.audio.EchoCancellationMode
 import com.fishaudio.agent.internal.FakeCallAudio
+import com.fishaudio.agent.internal.FakeCallAudioSession
 import com.fishaudio.agent.internal.FakeHttp
 import com.fishaudio.agent.internal.FakeTransport
 import com.fishaudio.agent.internal.FakeTransportPlugin
+import com.fishaudio.agent.internal.audio.session.CallAudioSession
 import com.fishaudio.agent.internal.platform.CallSlot
 import com.fishaudio.agent.internal.platform.ConversationEnvironment
 import com.fishaudio.agent.internal.resolver
@@ -78,6 +80,18 @@ internal class FakeEnvironment(
     val audio: FakeCallAudio get() = audios.last()
 
     val transport: FakeTransport get() = transports.last()
+
+    /**
+     * Whether calls get an audio session of the SDK's own, as on Android 12
+     * and later. Off, the transport sets up the phone's audio, as on older versions.
+     */
+    var ownsAudioSession = false
+
+    /** One per call that got as far as a session token, in order. Empty when [ownsAudioSession] is off. */
+    val audioSessions = ArrayList<FakeCallAudioSession>()
+
+    override fun audioSession(): CallAudioSession? =
+        if (ownsAudioSession) FakeCallAudioSession().also(audioSessions::add) else null
 
     override fun hasMicrophonePermission(): Boolean = microphoneGranted
 
@@ -911,6 +925,122 @@ class ConversationTest {
         assertEquals("the ended call's audio is not touched", 2, environment.routes.size)
         conversation.startSession(auth)
         assertEquals(AudioOutputRoute.SPEAKER, environment.routes.last())
+    }
+
+    // ---- the SDK's own audio session ----
+
+    private fun TestScope.conversationWithOwnAudioSession(
+        options: ConversationOptions = ConversationOptions(),
+    ): Pair<Conversation, FakeEnvironment> =
+        conversation(FakeEnvironment(this).apply { ownsAudioSession = true }, options = options)
+
+    @Test
+    fun `where the SDK has its own audio session it sets the phone up for the call and puts it back`() = runTest {
+        val (conversation, environment) = conversationWithOwnAudioSession(ConversationOptions { audioOutput = AudioOutputRoute.SPEAKER })
+
+        conversation.startSession(auth)
+        val audioSession = environment.audioSessions.single()
+        assertEquals(listOf("start speaker"), audioSession.asked)
+        assertEquals("the transport is asked to leave the phone's audio alone", emptyList<AudioOutputRoute>(), environment.routes)
+
+        conversation.setAudioOutput(AudioOutputRoute.EARPIECE)
+        runCurrent()
+        assertEquals(AudioOutputRoute.EARPIECE, conversation.audioOutput.value)
+        assertEquals(listOf("start speaker", "route earpiece"), audioSession.asked)
+        assertEquals(emptyList<AudioOutputRoute>(), environment.routes)
+
+        conversation.endSession()
+        assertEquals(listOf("start speaker", "route earpiece", "end"), audioSession.asked)
+
+        conversation.setAudioOutput(AudioOutputRoute.AUTO)
+        runCurrent()
+        assertEquals("the ended call's audio session is not touched", 3, audioSession.asked.size)
+    }
+
+    @Test
+    fun `each call gets an audio session of its own, after the one before has put the phone back`() = runTest {
+        val (conversation, environment) = conversationWithOwnAudioSession()
+        conversation.startSession(auth)
+        val first = environment.transport
+        first.disconnectGate = CompletableDeferred()
+        launch { conversation.endSession() }
+        runCurrent()
+        assertEquals("held until the room is left", listOf("start auto"), environment.audioSessions.single().asked)
+
+        val next = async { conversation.startSession(auth) }
+        runCurrent()
+        assertEquals("the next call waits for the room to be left", 1, environment.audioSessions.size)
+
+        first.disconnectGate!!.complete(Unit)
+        next.await()
+        assertEquals(listOf("start auto", "end"), environment.audioSessions[0].asked)
+        assertEquals(listOf("start auto"), environment.audioSessions[1].asked)
+    }
+
+    @Test
+    fun `a call ended by the other side puts the phone back too`() = runTest {
+        val (conversation, environment) = conversationWithOwnAudioSession()
+        conversation.startSession(auth)
+
+        environment.transport.state(TransportConnectionState.DISCONNECTED, DisconnectReasons.ROOM_DELETED)
+        runCurrent()
+
+        assertEquals(ConversationStatus.ENDED, conversation.status.value)
+        assertEquals(listOf("start auto", "end"), environment.audioSessions.single().asked)
+    }
+
+    @Test
+    fun `a start that fails to connect puts the phone back`() = runTest {
+        val (conversation, environment) = conversationWithOwnAudioSession()
+        environment.nextTransport.connectError = IOException("ice failed")
+
+        assertTrue(failure { conversation.startSession(auth) } is FishAgentException)
+
+        assertEquals(listOf("start auto", "end"), environment.audioSessions.single().asked)
+    }
+
+    @Test
+    fun `a start that fails before it has a session token never touches the phone's audio`() = runTest {
+        val environment = FakeEnvironment(this, FakeHttp(status = 402, body = """{"message":"Out of credit"}"""))
+        environment.ownsAudioSession = true
+        val (conversation, _) = conversation(environment)
+
+        assertTrue(failure { conversation.startSession(SessionAuth.AgentId("agent-1")) } is FishAgentException)
+
+        assertEquals(emptyList<FakeCallAudioSession>(), environment.audioSessions)
+    }
+
+    @Test
+    fun `hanging up while the call connects puts the phone back once`() = runTest {
+        val (conversation, environment) = conversationWithOwnAudioSession()
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async(SupervisorJob()) { conversation.startSession(auth) }
+        runCurrent()
+        assertEquals(listOf("start auto"), environment.audioSessions.single().asked)
+
+        conversation.endSession()
+        runCurrent()
+
+        assertTrue(failure { start.await() } is ConversationStartCancelledException)
+        assertEquals(listOf("start auto", "end"), environment.audioSessions.single().asked)
+    }
+
+    @Test
+    fun `a call hung up before its session token arrives never sets the phone up`() = runTest {
+        val http = FakeHttp().apply { gate = CompletableDeferred() }
+        val environment = FakeEnvironment(this, http).apply { ownsAudioSession = true }
+        val (conversation, _) = conversation(environment)
+        val start = async(SupervisorJob()) { conversation.startSession(SessionAuth.AgentId("agent-1")) }
+        runCurrent()
+
+        launch { conversation.endSession() }
+        runCurrent()
+        http.gate!!.complete(Unit)
+        runCurrent()
+
+        assertTrue(failure { start.await() } is ConversationStartCancelledException)
+        assertEquals("no audio session was started", emptyList<String>(), environment.audioSessions.flatMap { it.asked })
+        assertEquals("and the transport was not asked to set the phone up either", emptyList<AudioOutputRoute>(), environment.routes)
     }
 
     @Test
