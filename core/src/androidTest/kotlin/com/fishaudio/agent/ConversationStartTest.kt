@@ -106,15 +106,19 @@ class ConversationStartTest {
     fun aFailedStartLeavesThePhonesAudioAsItWas() {
         val audioManager = targetContext.getSystemService(AudioManager::class.java)
         val modeBefore = audioManager.mode
+        @Suppress("DEPRECATION")
+        val speakerphoneBefore = audioManager.isSpeakerphoneOn
         val token = SessionToken.fromJson(
             """{"transport": "livekit", "session_id": "device-test", "livekit_url": "ws://127.0.0.1:1", "token": "not-a-token"}""",
         )
 
         assertEquals(FishAgentErrorCode.CONNECTION_FAILED, startAndFail(token).code)
 
-        awaitCondition("the audio mode from before the call") { audioManager.mode == modeBefore }
+        awaitCondition("the audio mode from before the call, $modeBefore") { audioManager.mode == modeBefore }
         @Suppress("DEPRECATION")
-        awaitCondition("the loudspeaker to be given back") { !audioManager.isSpeakerphoneOn }
+        awaitCondition("the speakerphone switch as before the call, $speakerphoneBefore") {
+            audioManager.isSpeakerphoneOn == speakerphoneBefore
+        }
     }
 
     private fun startAndFail(token: SessionToken): FishAgentException = runBlocking {
