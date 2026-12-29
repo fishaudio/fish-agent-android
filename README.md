@@ -10,16 +10,14 @@ It has no UI and does not depend on Compose. You build the screen; the SDK gives
 
 The SDK needs Android 7.0 (API 24) or later, and Kotlin 2.1 or newer in the app's build.
 
-It is on [Maven Central](https://central.sonatype.com/artifact/com.fishaudio.agent/agent-android-core). It is built on LiveKit, and one of LiveKit's dependencies is only published on JitPack, so add JitPack to the repositories in `settings.gradle.kts`. The filter makes Gradle ask JitPack for `com.github.…` artifacts only:
+It is on [Maven Central](https://central.sonatype.com/artifact/com.fishaudio.agent/agent-android-core). It is built on LiveKit, and one of LiveKit's dependencies is only published on JitPack, so add JitPack to the repositories in `settings.gradle.kts`:
 
 ```kotlin
 dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://jitpack.io") {
-            content { includeGroupByRegex("com\\.github\\..*") }
-        }
+        maven("https://jitpack.io")
     }
 }
 ```
