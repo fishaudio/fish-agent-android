@@ -154,7 +154,7 @@ Conversation(context, defaults = SessionOptions(), options = ConversationOptions
 | `activeAudioOutput: StateFlow<AudioOutputRoute?>` | The route the call plays on: `SPEAKER`, `EARPIECE`, `WIRED_HEADSET` or `BLUETOOTH`, never `AUTO`. `null` without a call. |
 | `availableAudioOutputs: StateFlow<Set<AudioOutputRoute>>` | The routes the call can play on right now. Empty without a call. |
 | `outputLevel: StateFlow<Float>` | How loud the agent's voice is, from 0 to 1. Measured only while collected; see below. |
-| `inputLevel: StateFlow<Float>` | How loud the microphone is, on the same scale and under the same rule. 0 while muted. |
+| `inputLevel: StateFlow<Float>` | How loud the microphone is, on the same scale and under the same rule. 0 while muted and during a hold. |
 | `outputVolume: StateFlow<Float>` | How loud the agent plays in this conversation's calls, from 0 to 1. Starts at 1. |
 | `messages: StateFlow<List<ChatMessage>>` | The chat log of the current call, streaming entries included (`isFinal` is false while one is streaming). It stays after the call and is emptied when the next call starts. |
 | `endReason: StateFlow<EndReason?>` | Why the last call ended. |
@@ -306,10 +306,10 @@ conversation.onHold.collect { held -> holdBanner.isVisible = held }
 
 - **`micMuted` and `outputVolume` stay the app's own.** A hold changes neither. `setMicMuted` and `setOutputVolume` during a hold are kept, and apply when the call resumes.
 - **A call is held only while Android has promised to give the audio back.** That is how Android reports a phone call or a voice message being recorded. An app that takes the audio for good, a music player that starts for one, does not hold the call: the call goes on beside it, and after that it does not have the audio focus anymore, so a phone call later in the same call does not hold it either. Audio that only asks others to play lower, a navigation prompt for one, does not hold the call.
-- **A call started during a phone call starts held** on Android 8 and later, and resumes when the phone call ends. Android 7 refuses the audio outright there, and the call runs beside the phone call.
+- **A call started during a phone call starts held** on Android 8 and later, and resumes when the phone call ends. The agent's greeting is interrupted like anything it was saying when a hold began, so nobody has spoken when the call resumes. Android 7 refuses the audio outright there, and the call runs beside the phone call.
 - **The phone's audio is the other app's for that time.** While a call waits for the audio, the SDK changes neither the audio mode nor the route, nor the phone's own microphone mute. `setAudioOutput` is kept and a headset that is connected is in `availableAudioOutputs`, and the call moves when it has the audio again. A call that started held has no `activeAudioOutput` until then. A call that ends during that time takes back its own requests and leaves the mute and the loudspeaker as the other app has them, a phone call for one. This does not depend on `holdOnAudioFocusLoss`.
 - **The agent does not know about a hold.** The SDK sends it nothing while the call is held, so an agent that hangs up after a time of silence does so on a held call too. An agent made in the console hangs up after 60 seconds of silence unless that setting is changed, so a phone call of more than a minute ends the call with the agent. Raise the agent's silence hangup to allow longer holds.
-- **The microphone's frame listener is not called during a hold**, as while muted, and `MutedSpeech` is not emitted.
+- **The microphone's frame listener is not called during a hold**, as while muted, `inputLevel` is 0 and `MutedSpeech` is not emitted.
 
 To let a call take no notice of other apps' audio, as before 1.2.0:
 

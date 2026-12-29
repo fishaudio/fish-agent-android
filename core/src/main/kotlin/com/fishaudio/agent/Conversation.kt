@@ -205,13 +205,13 @@ public class Conversation internal constructor(
      * suppression and gain control. Where the phone's echo canceller is not
      * in use, the agent's voice coming out of the loudspeaker shows in it.
      *
-     * It is 0 while the microphone is muted, when there is no call and when
-     * nobody collects it.
+     * It is 0 while the microphone is muted, while the call is on hold, when
+     * there is no call and when nobody collects it.
      */
     public val inputLevel: StateFlow<Float> = MeasuredLevel(
         scope,
-        // A muted microphone is not listened to at all.
-        combine(callAudio, _micMuted) { audio, muted -> audio.takeUnless { muted } },
+        // A muted microphone is not listened to at all, nor is that of a held call: the agent hears neither.
+        combine(callAudio, _micMuted, _onHold) { audio, muted, held -> audio.takeUnless { muted || held } },
     ) { it.microphoneLevels() }.flow
 
     /**
@@ -258,6 +258,13 @@ public class Conversation internal constructor(
 
         /** Whether the call is on hold. Its microphone is muted for the session then, whatever [micMuted] says. */
         var held = false
+
+        /**
+         * Whether the hold the call is on still has its interrupt to send. A
+         * hold interrupts the agent as it begins, which a call that is not
+         * live yet cannot do.
+         */
+        var interruptOwed = false
 
         /**
          * Taken to tell the session about the microphone. Two things decide
@@ -534,10 +541,14 @@ public class Conversation internal constructor(
                 ConversationStatus.CONNECTED -> {
                     if (call.phase == CallPhase.STARTING) goLive(call, checkNotNull(call.session))
                     _status.value = event.status
+                    interruptIntoHold(call)
                 }
                 else -> _status.value = event.status
             }
-            is ConversationEvent.ModeChange -> _mode.value = event.mode
+            is ConversationEvent.ModeChange -> {
+                _mode.value = event.mode
+                interruptIntoHold(call)
+            }
             is ConversationEvent.UserTranscript ->
                 upsertMessage("user-${event.segmentId}", MessageRole.USER, event.text, event.isFinal)
             is ConversationEvent.AgentResponseDelta ->
@@ -580,13 +591,26 @@ public class Conversation internal constructor(
         showHold(waiting)
         callAudio.value?.setAgentVolume(agentVolume())
         feedFrameListeners()
-        // What the agent was saying when the hold began is not said into it.
+        // What the agent was saying when the hold began is not said into it. A call that is not
+        // live yet has no agent to interrupt: it does when the agent begins to speak into the hold.
         if (waiting && call.phase == CallPhase.LIVE) call.session?.interrupt()
+        call.interruptOwed = waiting && call.phase != CallPhase.LIVE
         try {
             call.microphone.withLock { call.session?.setMicMuted(call.micMuted || call.held) }
         } catch (error: FishAgentException) {
             if (call.phase != CallPhase.HUNG_UP) _events.tryEmit(ConversationEvent.Error(error))
         }
+    }
+
+    /**
+     * A call that started held interrupts the agent once it speaks: its
+     * greeting, which the user would not hear. That is the one interrupt of
+     * the hold, sent when there is something to interrupt.
+     */
+    private fun interruptIntoHold(call: Call) {
+        if (!call.interruptOwed || call.phase != CallPhase.LIVE || _mode.value != AgentMode.SPEAKING) return
+        call.interruptOwed = false
+        call.session?.interrupt()
     }
 
     private fun showHold(held: Boolean) {
