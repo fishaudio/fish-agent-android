@@ -63,7 +63,7 @@ val token = SessionToken.fromJson(responseBody)
 conversation.startSession(SessionAuth.Token(token))
 ```
 
-During development, `localhost` is the phone, not your computer. On an emulator your computer is `10.0.2.2`. On a phone, use your computer's LAN address or forward the port with `adb reverse tcp:3001 tcp:3001`.
+During development, `localhost` is the phone, not your computer. On an emulator your computer is `10.0.2.2`. On a phone, forward the port with `adb reverse tcp:3001 tcp:3001`, after which the phone's `localhost:3001` is your computer's, or use your computer's LAN address. The LAN address takes a backend that listens on the network: the example's listens on your computer only, unless it is started with `LISTEN_HOST=0.0.0.0` ([`example/README.md`](../example/README.md)).
 
 ### Public agent
 
@@ -385,7 +385,7 @@ During a call with the microphone on, the SDK runs a foreground service with an 
 | `mic_permission_denied` from `startSession` | The app does not hold `RECORD_AUDIO`. Call `FishAgentPermissions.requestMicrophonePermission` first. |
 | `IllegalStateException`: another Conversation has a call in progress | Only one call runs per app. End the other call, or use one `Conversation` for the app. |
 | A public agent fails with `origin_forbidden` | The agent restricts origins. Pass `origin`, matching one of its allowed origins exactly (scheme, host and port). |
-| The token request fails on an emulator or phone | `localhost` is the device. Use `10.0.2.2` on an emulator, or your computer's LAN address. Plain `http` also needs `android:usesCleartextTraffic="true"` during development. |
+| The token request fails on an emulator or phone | `localhost` is the device. Use `10.0.2.2` on an emulator. On a phone, forward the port with `adb reverse tcp:3001 tcp:3001`, or use your computer's LAN address with a backend that listens on the network: the example's does only when it is started with `LISTEN_HOST=0.0.0.0`. Plain `http` also needs `android:usesCleartextTraffic="true"` during development. |
 | The agent stops hearing the user in the background | The call service is not running: `callNotification` is `null`, or the service was refused because the call started while the app was in the background. |
 | No call notification | The app does not hold `POST_NOTIFICATIONS`. The service still runs. |
 | The call ends when the phone rotates or the screen turns off | The `Conversation` is held by the Activity and closed in `onDestroy`. Hold it in a ViewModel. |

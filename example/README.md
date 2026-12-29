@@ -32,10 +32,10 @@ As it comes, the app never holds the Fish API key. It asks a backend for a sessi
      ./gradlew :app:installDebug -PfishAgent.tokenUrl=http://localhost:3001/agent-session
      ```
 
-   - Over the local network. Start the backend with `HOST=0.0.0.0`, so that it listens on every interface, and pass the address of your machine. Do this on a network you trust: everyone on it can then get session tokens.
+   - Over the local network. Start the backend with `LISTEN_HOST=0.0.0.0`, so that it listens on every interface, and pass the address of your machine. Do this on a network you trust: everyone on it can then get session tokens.
 
      ```sh
-     HOST=0.0.0.0 node --env-file=.env.local index.mjs
+     LISTEN_HOST=0.0.0.0 node --env-file=.env.local index.mjs
      ./gradlew :app:installDebug -PfishAgent.tokenUrl=http://192.168.1.20:3001/agent-session
      ```
 

@@ -14,9 +14,11 @@ const AGENT_ID = process.env.FISH_AGENT_ID;
 const PORT = Number(process.env.PORT ?? 3001);
 // Whoever reaches this server gets session tokens for the agent, so it
 // listens on this machine only. That is enough for an emulator and for a
-// phone behind `adb reverse`. For a phone on the same network, set HOST to
-// 0.0.0.0, on a network you trust. An empty HOST is none.
-const HOST = process.env.HOST || "127.0.0.1";
+// phone behind `adb reverse`. For a phone on the same network, set
+// LISTEN_HOST to 0.0.0.0, on a network you trust. An empty LISTEN_HOST is
+// none. The name is this backend's own: HOST is taken, tcsh sets it to the
+// machine's name and conda to the platform it compiles for.
+const HOST = process.env.LISTEN_HOST || "127.0.0.1";
 const LANGUAGES = new Set(["en", "ja", "zh", "ko", "es", "fr", "de", "pt", "it", "nl"]);
 
 if (!API_KEY || !AGENT_ID) {
@@ -71,5 +73,7 @@ createServer(async (req, res) => {
   }
 }).listen(PORT, HOST, function () {
   const { address, port } = this.address();
-  console.log(`token backend on http://${address}:${port} (POST /agent-session)`);
+  // A URL has an IPv6 address in brackets.
+  const host = address.includes(":") ? `[${address}]` : address;
+  console.log(`token backend on http://${host}:${port} (POST /agent-session)`);
 });
