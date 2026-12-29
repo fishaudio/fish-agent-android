@@ -22,14 +22,16 @@ It has no UI. You build the screen; the SDK gives you the state to show.
 
 ## Install
 
-The SDK is built on LiveKit, and one of LiveKit's dependencies is only published on JitPack. Add JitPack to the repositories in `settings.gradle.kts`:
+The SDK is built on LiveKit, and one of LiveKit's dependencies is only published on JitPack. Add JitPack to the repositories in `settings.gradle.kts`. The filter makes Gradle ask JitPack for `com.github.…` artifacts only:
 
 ```kotlin
 dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://jitpack.io")
+        maven("https://jitpack.io") {
+            content { includeGroupByRegex("com\\.github\\..*") }
+        }
     }
 }
 ```
