@@ -526,7 +526,7 @@ class AudioSessionTest {
     }
 
     @Test
-    fun `asking for another route gives a failed headset a new try, asking for the same one does not`() {
+    fun `asking for another route gives a failed headset a new try, asking for AUTO again does not`() {
         val phone = phoneWithSlowHeadset()
         val session = AudioSession(phone, timer::later)
         session.start(auto)
@@ -534,13 +534,44 @@ class AudioSessionTest {
         phone.takeLog()
 
         session.route(auto)
-        assertEquals("the same request again", emptyList<String>(), phone.takeLog())
+        assertEquals("the same request again, which names no route", emptyList<String>(), phone.takeLog())
 
         session.route(speaker)
         session.route(auto)
         assertEquals(listOf("select $BLUETOOTH"), phone.takeLog())
         timer.pass(ROUTE_TIMEOUT_MILLIS)
         assertEquals("and it has the same time to come up", listOf("select $SPEAKER"), phone.takeLog())
+    }
+
+    @Test
+    fun `asking again for the route that failed gives it a new try`() {
+        val phone = phoneWithSlowHeadset()
+        val told = ArrayList<AudioRoutes>()
+        val session = AudioSession(phone, timer::later) { told.add(it) }
+        session.start(AudioOutputRoute.BLUETOOTH)
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        assertEquals("the headset's link did not come up", SPEAKER, phone.selected)
+        assertTrue("the headset is still a route an app offers", AudioOutputRoute.BLUETOOTH in told.last().available)
+        phone.takeLog()
+
+        // The headset is ready now, and the user picks it again.
+        phone.notUp.remove(BLUETOOTH)
+        session.route(AudioOutputRoute.BLUETOOTH)
+
+        assertEquals(listOf("select $BLUETOOTH"), phone.takeLog())
+        assertEquals(AudioOutputRoute.BLUETOOTH, told.last().active)
+        assertEquals(0, timer.waiting)
+
+        // One that is still not ready has the same time to come up, and gives way again.
+        val slow = phoneWithSlowHeadset()
+        val again = AudioSession(slow, timer::later)
+        again.start(AudioOutputRoute.BLUETOOTH)
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        slow.takeLog()
+        again.route(AudioOutputRoute.BLUETOOTH)
+        assertEquals(listOf("select $BLUETOOTH"), slow.takeLog())
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        assertEquals(listOf("select $SPEAKER"), slow.takeLog())
     }
 
     @Test

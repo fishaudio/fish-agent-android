@@ -97,7 +97,7 @@ internal class AudioSession(
      * Routes Android did not take the request for, or that took it and then
      * never carried call audio. They are left out of the choice until the
      * phone loses them, a headset that is turned off for one, or the app
-     * asks for another route.
+     * asks for another route, or for the failed route itself again.
      */
     private val failed = EnumSet.noneOf(RouteType::class.java)
 
@@ -138,8 +138,9 @@ internal class AudioSession(
     /** Changes the requested route. Before [start] and after [end] it does nothing. */
     fun route(route: AudioOutputRoute) = unfailing {
         if (before == null) return@unfailing
-        // Another request is a new try for a route that failed.
-        if (route != requested) failed.clear()
+        // Another request is a new try for every route that failed. The same request again is one
+        // for the route it names: the app still offers that route, and its headset may be ready by now.
+        if (route != requested) failed.clear() else failed.removeAll { it.asOutput() == route }
         requested = route
         applyRoute()
     }
