@@ -46,9 +46,15 @@ private val EARPIECE_FIRST = listOf(RouteType.EARPIECE, RouteType.BLUETOOTH, Rou
  * on another route than asked is still a call. Each failure is logged, and
  * the steps after it still run, so that an ending call restores all it can.
  *
+ * What it changes is the whole phone's, and another app may have the audio
+ * when the call starts: a phone call, for one. The microphone mute is then
+ * that app's and the session leaves it alone, and the mode it ends in is not
+ * one that only a phone call has.
+ *
  * Used on one thread only, the one [platform] calls back on and [later] runs
  * its tasks on. One session serves one call: [start], any number of [route],
- * [end].
+ * [end]. Nothing it is asked, by a call or by Android, fails on that thread:
+ * other calls work on it after this one.
  */
 internal class AudioSession(private val platform: AudioPlatform, private val later: Later) {
     /** The phone's audio before the call. Set from [start] to [end]. */
@@ -69,30 +75,37 @@ internal class AudioSession(private val platform: AudioPlatform, private val lat
     /** Takes back the check of whether [selected] carries call audio. */
     private var cancelCheck: (() -> Unit)? = null
 
+    /** Whether this session took the phone's microphone mute off. Only then does it put the mute back on. */
+    private var unmuted = false
+
     /** Android's answer to the call's request for audio focus. `null` before [start] and after [end]. */
     var focus: AudioFocusAnswer? = null
         private set
 
-    fun start(route: AudioOutputRoute) {
-        if (before != null) return
-        before = PhoneAudio(
+    fun start(route: AudioOutputRoute) = unfailing {
+        if (before != null) return@unfailing
+        val before = PhoneAudio(
             mode = attempt("read the audio mode") { platform.mode } ?: AudioManager.MODE_NORMAL,
             microphoneMuted = attempt("read the microphone mute") { platform.microphoneMuted } ?: false,
             speakerphoneOn = attempt("read the speakerphone switch") { platform.speakerphoneOn } ?: false,
         )
+        this.before = before
         requested = route
-        // A microphone left muted for the whole phone would make a silent call.
-        attempt("unmute the phone's microphone") { platform.microphoneMuted = false }
         focus = attempt("ask for audio focus") { platform.requestFocus() } ?: AudioFocusAnswer.REFUSED
         if (focus != AudioFocusAnswer.GRANTED) Log.w(TAG, "The call has no audio focus yet: Android answered $focus")
+        // A microphone left muted for the whole phone would make a silent call. Without the focus
+        // another app has the audio, and a mute set there, in a phone call for one, stays.
+        if (focus == AudioFocusAnswer.GRANTED && before.microphoneMuted) {
+            unmuted = attempt("unmute the phone's microphone") { platform.microphoneMuted = false } != null
+        }
         attempt("enter communication mode") { platform.mode = AudioManager.MODE_IN_COMMUNICATION }
-        attempt("watch the audio routes") { platform.onRoutesChanged = ::applyRoute }
+        attempt("watch the audio routes") { platform.onRoutesChanged = { unfailing(::applyRoute) } }
         applyRoute()
     }
 
     /** Changes the requested route. Before [start] and after [end] it does nothing. */
-    fun route(route: AudioOutputRoute) {
-        if (before == null) return
+    fun route(route: AudioOutputRoute) = unfailing {
+        if (before == null) return@unfailing
         // Another request is a new try for a route that failed.
         if (route != requested) failed.clear()
         requested = route
@@ -116,7 +129,7 @@ internal class AudioSession(private val platform: AudioPlatform, private val lat
         val taken = attempt("route call audio to $route") { platform.select(route) }
         if (taken == false) Log.w(TAG, "Android did not route call audio to $route")
         if (taken == true && attempt("see whether $route carries call audio") { platform.isActive(route) } == false) {
-            cancelCheck = later(ROUTE_TIMEOUT_MILLIS) { giveUpOn(route) }
+            cancelCheck = later(ROUTE_TIMEOUT_MILLIS) { unfailing { giveUpOn(route) } }
         }
     }
 
@@ -135,7 +148,9 @@ internal class AudioSession(private val platform: AudioPlatform, private val lat
         cancelCheck = null
     }
 
-    fun end() {
+    fun end() = unfailing(::putBack)
+
+    private fun putBack() {
         val before = before ?: return
         this.before = null
         stopChecking()
@@ -144,18 +159,55 @@ internal class AudioSession(private val platform: AudioPlatform, private val lat
         focus = null
         attempt("stop watching the audio routes") { platform.onRoutesChanged = null }
         attempt("give back the audio route") { platform.clearSelection() }
-        attempt("restore the audio mode") { platform.mode = before.mode }
-        attempt("restore the microphone mute") { platform.microphoneMuted = before.microphoneMuted }
+        attempt("restore the audio mode") { platform.mode = modeToPutBack(before.mode) }
+        if (unmuted) {
+            unmuted = false
+            attempt("mute the phone's microphone again") { platform.microphoneMuted = true }
+        }
         attempt("restore the speakerphone switch") { platform.speakerphoneOn = before.speakerphoneOn }
         attempt("abandon audio focus") { platform.abandonFocus() }
     }
 
-    /** One step on the phone's audio. A step Android fails is logged and gives `null`; the next one still runs. */
+    /**
+     * The mode a call ends in, given the one the phone was in when it
+     * started. Communication mode is an app's to ask for, so a call that
+     * started in it leaves it there. The other modes are a phone call's,
+     * from its ringing on: an app may not ask for most of them, and one it
+     * asked for would stay when the phone call is over. A call that started
+     * during one takes back its own request, which the plain mode does.
+     */
+    private fun modeToPutBack(before: Int): Int =
+        if (before == AudioManager.MODE_IN_COMMUNICATION) before else AudioManager.MODE_NORMAL
+
+    /**
+     * One step on the phone's audio. A step Android fails is logged and gives
+     * `null`; the next one still runs. That holds for whatever a step fails
+     * with: a phone maker's Android can lack a method, which is an `Error`.
+     */
     private inline fun <T> attempt(what: String, step: () -> T): T? = try {
         step()
-    } catch (error: RuntimeException) {
+    } catch (error: Throwable) {
         Log.w(TAG, "The audio session could not $what", error)
         null
+    }
+
+    /**
+     * Runs what a call or Android asks of the session. A failure nobody
+     * foresaw is reported in the log and ends the session, which puts the
+     * phone back as far as it can. It goes no further: not to the thread,
+     * and so not to the app.
+     */
+    private inline fun unfailing(work: () -> Unit) {
+        try {
+            work()
+        } catch (error: Throwable) {
+            Log.e(TAG, "The audio session failed. The call goes on without it.", error)
+            try {
+                putBack()
+            } catch (again: Throwable) {
+                Log.e(TAG, "The audio session could not put the phone back", again)
+            }
+        }
     }
 
     private class PhoneAudio(val mode: Int, val microphoneMuted: Boolean, val speakerphoneOn: Boolean)
