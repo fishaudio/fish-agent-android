@@ -59,6 +59,60 @@ class LinkageTest {
         assertEquals(listOf("$pkg.Library.method(int): int: the method is static now, used by $user"), problems(changed))
     }
 
+    // ---- what the class may not use anymore ----
+
+    private val elsewhere = "$pkg.elsewhere.CompiledElsewhere"
+    private val extending = "$pkg.elsewhere.ExtendsLibrary"
+
+    private fun hidden(access: Int, how: Int): Int = access and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED or Opcodes.ACC_PRIVATE).inv() or how
+
+    @Test
+    fun `a method that is private now`() {
+        val changed = rewritten("Library") { withAccess(it, "method") { access -> hidden(access, Opcodes.ACC_PRIVATE) } }
+        assertEquals(listOf("$pkg.Library.method(int): int: the method is private now, used by $user"), problems(changed))
+        assertEquals(listOf("$pkg.Library.method(int): int: the method is private now, used by $elsewhere"), problemsOf(elsewhere, changed))
+    }
+
+    @Test
+    fun `a field that is private now`() {
+        val changed = rewritten("Library") { withAccess(it, "field") { access -> hidden(access, Opcodes.ACC_PRIVATE) } }
+        assertEquals(listOf("$pkg.Library.field: int: the field is private now, used by $user"), problems(changed))
+    }
+
+    @Test
+    fun `a method kept to the library's package is a problem only outside it`() {
+        val changed = rewritten("Library") { withAccess(it, "method") { access -> hidden(access, 0) } }
+        assertEquals("a class of the same package may use it", emptyList<String>(), problems(changed))
+        assertEquals(listOf("$pkg.Library.method(int): int: the method is package-private now, used by $elsewhere"), problemsOf(elsewhere, changed))
+    }
+
+    @Test
+    fun `a protected method is a problem for a class that does not extend the method's class`() {
+        val changed = rewritten("LibraryBase") { withAccess(it, "inherited") { access -> hidden(access, Opcodes.ACC_PROTECTED) } }
+        assertEquals(listOf("$pkg.Library.inherited(): void: the method is protected now, used by $elsewhere"), problemsOf(elsewhere, changed))
+        assertEquals("a class that extends it may use it", emptyList<String>(), problemsOf(extending, changed))
+        assertEquals("and so may a class of the same package", emptyList<String>(), problems(changed))
+    }
+
+    @Test
+    fun `a class that is no longer public is a problem only outside its package`() {
+        val changed = rewritten("Library") { withClassAccess(it) { access -> access and Opcodes.ACC_PUBLIC.inv() } }
+        assertEquals(emptyList<String>(), problems(changed))
+        assertEquals(listOf("$pkg.Library: the class is no longer public, used by $elsewhere"), problemsOf(elsewhere, changed))
+    }
+
+    @Test
+    fun `a class that extends one that is no longer public`() {
+        val changed = rewritten("LibraryBase") { withClassAccess(it) { access -> access and Opcodes.ACC_PUBLIC.inv() } }
+        assertEquals(listOf("$pkg.LibraryBase: the class is no longer public, used by $extending"), problemsOf(extending, changed))
+        assertEquals("what a public class inherits from it is still there to use", emptyList<String>(), problemsOf(elsewhere, changed))
+    }
+
+    @Test
+    fun `nothing is wrong for the classes in another package with the library as it was compiled`() {
+        assertEquals(emptyList<String>(), problemsOf(elsewhere) + problemsOf(extending))
+    }
+
     @Test
     fun `a class that became an interface`() {
         val changed = rewritten("Library") { asInterface(it) }
@@ -106,6 +160,9 @@ class LinkageTest {
         return userClasses().flatMap { linkage.problems(it) }
     }
 
+    /** The same for one class, by its name. */
+    private fun problemsOf(name: String, vararg changed: Pair<String, ByteArray?>): List<String> = linkage(*changed).problems(bytes(name))
+
     private fun linkage(vararg changed: Pair<String, ByteArray?>): Linkage {
         val overrides = changed.associate { (name, bytes) -> "$pkg.$name".replace('.', '/') to bytes }
         return Linkage(
@@ -137,9 +194,17 @@ class LinkageTest {
             if (name == member) null else super.visitMethod(access, name, descriptor, signature, exceptions)
     }
 
-    private fun withAccess(next: ClassVisitor, method: String, change: (Int) -> Int) = object : ClassVisitor(Opcodes.ASM9, next) {
+    private fun withAccess(next: ClassVisitor, member: String, change: (Int) -> Int) = object : ClassVisitor(Opcodes.ASM9, next) {
+        override fun visitField(access: Int, name: String, descriptor: String, signature: String?, value: Any?): FieldVisitor? =
+            super.visitField(if (name == member) change(access) else access, name, descriptor, signature, value)
+
         override fun visitMethod(access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<String>?): MethodVisitor? =
-            super.visitMethod(if (name == method) change(access) else access, name, descriptor, signature, exceptions)
+            super.visitMethod(if (name == member) change(access) else access, name, descriptor, signature, exceptions)
+    }
+
+    private fun withClassAccess(next: ClassVisitor, change: (Int) -> Int) = object : ClassVisitor(Opcodes.ASM9, next) {
+        override fun visit(version: Int, access: Int, name: String, signature: String?, superName: String?, interfaces: Array<String>?) =
+            super.visit(version, change(access), name, signature, superName, interfaces)
     }
 
     private fun renamed(next: ClassVisitor, method: String, to: String) = object : ClassVisitor(Opcodes.ASM9, next) {

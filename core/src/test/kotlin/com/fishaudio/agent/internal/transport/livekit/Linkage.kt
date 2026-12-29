@@ -23,12 +23,17 @@ import org.objectweb.asm.Type
  * - a class that is not there,
  * - a field or method that is not there, in the class or in what it extends,
  * - a member that changed between static and not static,
+ * - a class or member that the class may not use anymore: one that is private
+ *   now, kept to its package, or protected where the class does not extend it,
  * - a method called on a class that became an interface, or the reverse,
  * - an interface or abstract class with an abstract method that the class
  *   implementing it, or the lambda made for it, does not have.
  *
  * It cannot see a constant whose value changed, since the compiler copied
- * the old value, or a method that still exists and does something else.
+ * the old value, or a method that still exists and does something else. Nor
+ * does it follow which object a protected member is used on, which the
+ * runtime also looks at: for a class that extends the member's class, the
+ * member counts as usable.
  */
 internal class Linkage(
     /** The bytes of a class by its internal name (`a/b/C`), or null when it is not on the classpath. */
@@ -55,12 +60,19 @@ internal class Linkage(
         for (name in (uses.classes + owners + uses.lambdas.map { it.type }).filter(inLibrary)) {
             if (shape(name) == null) problems += "${name.dotted()}: no such class, $user"
         }
+        val self = Shape(classFile)
+        // The classes the runtime resolves for this one, and so asks whether it may use them. A class
+        // that is only named in a descriptor is not among them.
+        val resolved = listOfNotNull(self.superName) + self.interfaces + owners + uses.lambdas.map { it.type }
+        for (name in resolved.distinct().filter(inLibrary)) {
+            val used = shape(name) ?: continue
+            if (!used.isPublic && used.packageName != self.packageName) problems += "${name.dotted()}: the class is no longer public, $user"
+        }
         for (member in uses.members) {
             if (!inLibrary(member.owner)) continue
             val owner = shape(member.owner) ?: continue
-            problemWith(member, owner)?.let { problems += "${member.readable()}: $it, $user" }
+            problemWith(member, owner, self)?.let { problems += "${member.readable()}: $it, $user" }
         }
-        val self = Shape(classFile)
         if (!self.isAbstract) {
             for (method in unimplemented(supertypes = hierarchy(self), classes = classChain(self))) {
                 problems += "$method: not implemented by ${self.name.dotted()}"
@@ -77,7 +89,7 @@ internal class Linkage(
         return problems.toList()
     }
 
-    private fun problemWith(use: MemberUse, owner: Shape): String? {
+    private fun problemWith(use: MemberUse, owner: Shape, user: Shape): String? {
         val kind = if (use.isField) "field" else "method"
         if (!use.isField && use.onInterface != owner.isInterface) {
             return if (owner.isInterface) "${owner.name.dotted()} is an interface now" else "${owner.name.dotted()} is a class now"
@@ -85,15 +97,32 @@ internal class Linkage(
         // A constructor is looked up in the class itself; everything else also in what the class extends.
         val unreadable = LinkedHashSet<String>()
         val searched = if (use.key.name == "<init>") listOf(owner) else hierarchy(owner, unreadable)
-        val access = searched.firstNotNullOfOrNull { (if (use.isField) it.fields else it.methods)[use.key] }
+        val declaring = searched.firstOrNull { use.key in (if (use.isField) it.fields else it.methods) }
+        val access = declaring?.let { (if (use.isField) it.fields else it.methods)[use.key] }
         return when {
             access == null && unreadable.isNotEmpty() ->
                 "cannot be looked up: ${unreadable.first().dotted()}, which ${owner.name.dotted()} extends, is not on the classpath"
             access == null -> "no such $kind"
             use.isStatic && access and Opcodes.ACC_STATIC == 0 -> "the $kind is no longer static"
             !use.isStatic && access and Opcodes.ACC_STATIC != 0 -> "the $kind is static now"
-            else -> null
+            else -> keptFrom(user, access, declaring)?.let { "the $kind is $it now" }
         }
+    }
+
+    /**
+     * How a member with [access], declared in [declaring], is kept from
+     * [user]: `private`, `package-private` or `protected`. Null when [user]
+     * may use it.
+     */
+    private fun keptFrom(user: Shape, access: Int, declaring: Shape): String? = when {
+        access and Opcodes.ACC_PUBLIC != 0 || declaring.name == user.name -> null
+        access and Opcodes.ACC_PRIVATE != 0 -> "private"
+        // What is not public or private is for the classes of its package, protected or not.
+        declaring.packageName == user.packageName -> null
+        access and Opcodes.ACC_PROTECTED == 0 -> "package-private"
+        // And what is protected also for the classes that extend its class.
+        classChain(user).none { it.name == declaring.name } -> "protected"
+        else -> null
     }
 
     /**
@@ -174,6 +203,10 @@ private class Shape(bytes: ByteArray) {
 
     val isInterface: Boolean get() = access and Opcodes.ACC_INTERFACE != 0
     val isAbstract: Boolean get() = access and Opcodes.ACC_ABSTRACT != 0
+    val isPublic: Boolean get() = access and Opcodes.ACC_PUBLIC != 0
+
+    /** The package as the runtime compares it, `a/b` for `a/b/C`. */
+    val packageName: String get() = name.substringBeforeLast('/', "")
 
     init {
         val declarations = object : ClassVisitor(Opcodes.ASM9) {
