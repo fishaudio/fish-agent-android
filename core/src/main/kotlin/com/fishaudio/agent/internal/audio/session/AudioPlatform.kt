@@ -79,13 +79,20 @@ internal interface AudioPlatform {
     /**
      * Whether call audio goes to [route] by now, after [select] took the
      * request. A Bluetooth headset needs a voice link first, which takes a
-     * moment to come up and may not come up at all.
+     * moment to come up and may not come up at all. Later it tells whether
+     * the request still stands: a link can drop, and Android lets go of a
+     * device that is unplugged. [onRoutesChanged] is called when this may
+     * have changed.
      */
     fun isActive(route: RouteType): Boolean
 
     /** Takes back what [select] asked for: Android chooses the route again. */
     fun clearSelection()
 
-    /** Called whenever [availableRoutes] may have changed, as when a headset is connected or removed. `null` for nobody. */
+    /**
+     * Called whenever [availableRoutes] or [isActive] may have changed, as
+     * when a headset is connected or removed, or its voice link comes up or
+     * drops. `null` for nobody.
+     */
     var onRoutesChanged: (() -> Unit)?
 }

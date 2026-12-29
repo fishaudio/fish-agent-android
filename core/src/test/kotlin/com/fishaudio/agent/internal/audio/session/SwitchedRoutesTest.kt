@@ -80,6 +80,19 @@ class SwitchedRoutesTest {
     }
 
     @Test
+    fun `a link that was lost is stopped and started anew when the headset is asked for again`() {
+        routes.select(BLUETOOTH, linkLost = true)
+        assertEquals("the first time there is no link to stop", listOf("speakerphone false", "start link"), takeAsked())
+
+        // A phone call took the link, and Android does not give it back.
+        routes.select(BLUETOOTH, linkLost = true)
+        assertEquals(listOf("speakerphone false", "stop link", "start link"), takeAsked())
+
+        routes.clear()
+        assertEquals("one link is held, whatever was started before", listOf("stop link"), takeAsked())
+    }
+
+    @Test
     fun `the devices of Android 7 to 11 map to route types, and music-only Bluetooth is none`() {
         assertEquals(SPEAKER, switchedRouteTypeOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
         assertEquals(EARPIECE, switchedRouteTypeOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE))
@@ -133,7 +146,7 @@ class SwitchedRoutesTest {
         override fun availableRoutes(): Set<RouteType> = has.toSet()
 
         override fun select(route: RouteType): Boolean {
-            this@SwitchedRoutesTest.routes.select(route)
+            this@SwitchedRoutesTest.routes.select(route, linkLost = !linkUp)
             return true
         }
 
@@ -151,6 +164,30 @@ class SwitchedRoutesTest {
         session.start(AudioOutputRoute.AUTO)
         assertEquals(listOf("speakerphone false", "start link"), takeAsked())
         phone.linkUp = true
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        assertEquals(emptyList<String>(), takeAsked())
+
+        session.end()
+        assertEquals(listOf("stop link", "speakerphone false"), takeAsked())
+    }
+
+    @Test
+    fun `a link that drops during the call is started anew, and the call stays on the headset when it comes up`() {
+        val timer = FakeTimer()
+        val phone = SwitchedPhone(SPEAKER, EARPIECE, BLUETOOTH)
+        val session = AudioSession(phone, timer::later)
+        session.start(AudioOutputRoute.AUTO)
+        phone.linkUp = true
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        takeAsked()
+
+        // Android tells that the link is down.
+        phone.linkUp = false
+        phone.onRoutesChanged?.invoke()
+        assertEquals(listOf("speakerphone false", "stop link", "start link"), takeAsked())
+
+        phone.linkUp = true
+        phone.onRoutesChanged?.invoke()
         timer.pass(ROUTE_TIMEOUT_MILLIS)
         assertEquals(emptyList<String>(), takeAsked())
 

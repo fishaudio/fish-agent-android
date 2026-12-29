@@ -229,15 +229,27 @@ internal class CommunicationDevicePlatform(audioManager: AudioManager, handler: 
     override fun availableRoutes(): Set<RouteType> =
         audioManager.availableCommunicationDevices.mapNotNullTo(EnumSet.noneOf(RouteType::class.java)) { routeTypeOf(it.type) }
 
+    /** The device Android was last asked to play the call on, by its id. `null` when none is asked for. */
+    private var named: Int? = null
+
     override fun select(route: RouteType): Boolean {
         val device = audioManager.availableCommunicationDevices.firstOrNull { routeTypeOf(it.type) == route } ?: return false
-        return audioManager.setCommunicationDevice(device)
+        val taken = audioManager.setCommunicationDevice(device)
+        if (taken) named = device.id
+        return taken
     }
 
-    // Android brings the device up, and plays the call elsewhere by itself while it cannot.
-    override fun isActive(route: RouteType): Boolean = true
+    // Android brings the device up, and plays the call elsewhere by itself while it cannot. It lets go
+    // of the request when that device is gone, also when another of its type is still there.
+    override fun isActive(route: RouteType): Boolean {
+        val named = named ?: return true
+        return audioManager.availableCommunicationDevices.any { it.id == named }
+    }
 
-    override fun clearSelection() = audioManager.clearCommunicationDevice()
+    override fun clearSelection() {
+        named = null
+        audioManager.clearCommunicationDevice()
+    }
 
     override fun watch(on: Boolean) {
         if (on) {
@@ -271,6 +283,7 @@ internal class SwitchesPlatform(
     private val linkChanged = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             linkUp = intent.isLinkUp()
+            onRoutesChanged?.invoke()
         }
     }
 
@@ -278,7 +291,7 @@ internal class SwitchesPlatform(
         switchedRouteTypes(audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }, makesPhoneCalls)
 
     override fun select(route: RouteType): Boolean {
-        routes.select(route)
+        routes.select(route, linkLost = !linkUp)
         return true
     }
 
