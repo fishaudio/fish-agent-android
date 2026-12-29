@@ -51,7 +51,7 @@ These rules keep additions from breaking apps too.
 
 ## The Kotlin an app needs
 
-An app needs Kotlin 2.1 or newer. What decides that is the Kotlin version the SDK's classes are written for and the standard library its POM names, and both are set in `core/build.gradle.kts`, so that they do not follow the compiler the Android Gradle Plugin brings. `KotlinCompatibilityTest` fails when either changes, and CI builds [`compat/kotlin-2.1-app`](compat/kotlin-2.1-app), an app with Kotlin 2.1.0, against the Maven artifacts.
+An app needs Kotlin 2.1 or newer. What decides that is the Kotlin version the SDK's classes are written for and the standard library its POM names, and both are set in `core/build.gradle.kts`, so that they do not follow the compiler the Android Gradle Plugin brings. `KotlinCompatibilityTest` fails when either changes, and CI builds [`compat/kotlin-2.1-app`](compat/kotlin-2.1-app), an app with Kotlin 2.1.0, against the Maven artifacts, and every week with the newest LiveKit beside them.
 
 ## Inside the SDK
 

@@ -35,3 +35,15 @@ jobs:
 
       - name: Test and build with it
         run: ./gradlew :core:testDebugUnitTest :core:assembleRelease -PlivekitVersion=${{ steps.livekit.outputs.version }}
+
+      # The docs promise that an app built with Kotlin 2.1 can use the SDK. An
+      # app can also move LiveKit to a newer 2.x than the one the SDK names.
+      # This builds an app that does both, against the SDK as a release
+      # publishes it: a LiveKit that an app with Kotlin 2.1 cannot build with
+      # shows up here.
+      - name: Build the Maven artifacts
+        run: ./gradlew :core:publishAllPublicationsToStagingRepository
+
+      - name: Build an app with Kotlin 2.1 and that LiveKit
+        working-directory: compat/kotlin-2.1-app
+        run: ./gradlew assembleDebug -PlivekitVersion=${{ steps.livekit.outputs.version }}

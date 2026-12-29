@@ -38,6 +38,9 @@ kotlin {
 
 dependencies {
     implementation("com.fishaudio.agent:agent-android-core:$sdkVersion")
+    // An app can move LiveKit to a newer 2.x than the one the SDK names. -PlivekitVersion=… makes
+    // this app one that did, which the weekly CI job does with the newest LiveKit.
+    providers.gradleProperty("livekitVersion").orNull?.let { implementation("io.livekit:livekit-android:$it") }
 }
 
 // Compiling is the check, so it is never skipped. Kotlin's Gradle plugin
