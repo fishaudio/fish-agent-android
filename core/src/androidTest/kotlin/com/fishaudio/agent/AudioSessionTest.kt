@@ -32,8 +32,13 @@ class AudioSessionTest {
 
     @After
     fun tearDown() {
-        session?.end()
-        screen.close()
+        try {
+            session?.end()
+            // An end returns before the phone is put back. The next test reads the phone's audio as it starts.
+            awaitCondition("the phone to leave communication mode") { audioManager.mode != AudioManager.MODE_IN_COMMUNICATION }
+        } finally {
+            screen.close()
+        }
     }
 
     @Test
@@ -52,6 +57,29 @@ class AudioSessionTest {
 
         awaitCondition("the audio mode from before the call") { audioManager.mode == modeBefore }
         // Asked for by nobody anymore: Android chooses where call audio goes again.
+        @Suppress("DEPRECATION")
+        awaitCondition("the loudspeaker to be given back") { !audioManager.isSpeakerphoneOn }
+    }
+
+    @Test
+    fun aCallThatFollowsAnotherAtOnceLeavesThePhoneAsItWasBeforeBoth() {
+        val modeBefore = audioManager.mode
+        val first = AndroidAudioSession(targetContext).also { session = it }
+        first.start(AudioOutputRoute.SPEAKER)
+        awaitCondition("communication mode") { audioManager.mode == AudioManager.MODE_IN_COMMUNICATION }
+
+        // The end returns before the phone is put back, and the next call starts at once.
+        first.end()
+        val second = AndroidAudioSession(targetContext).also { session = it }
+        second.start(AudioOutputRoute.SPEAKER)
+        awaitCondition("the second call's audio on the loudspeaker") {
+            audioManager.mode == AudioManager.MODE_IN_COMMUNICATION &&
+                audioManager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        }
+        second.end()
+
+        // Not the communication mode of the first call, which the second would have read had it not waited.
+        awaitCondition("the audio mode from before both calls") { audioManager.mode == modeBefore }
         @Suppress("DEPRECATION")
         awaitCondition("the loudspeaker to be given back") { !audioManager.isSpeakerphoneOn }
     }

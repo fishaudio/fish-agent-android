@@ -20,10 +20,9 @@ private const val TAG = "FishAgent"
 /**
  * A call's audio session on a phone with Android 12 or later.
  *
- * It works on a thread of its own, one per call. Android's audio calls go to
- * another process and some of them wait there: sending call audio to a
+ * It works on the audio thread, not on the caller's: Android's audio calls go
+ * to another process and some of them wait there. Sending call audio to a
  * Bluetooth headset can take seconds, which the main thread must not spend.
- * The thread also keeps everything in the order it was asked for.
  */
 @RequiresApi(Build.VERSION_CODES.S)
 internal class AndroidAudioSession(context: Context) : CallAudioSession {
@@ -32,16 +31,12 @@ internal class AndroidAudioSession(context: Context) : CallAudioSession {
     /** Set from [start] to [end]. */
     private var handler: Handler? = null
 
-    /** Used on the session's thread only. */
+    /** Used on the audio thread only. */
     private var session: AudioSession? = null
 
     override fun start(route: AudioOutputRoute) {
         if (handler != null) return
-        val thread = HandlerThread("FishAgentAudioSession")
-        // A failure nobody foresaw ends this thread and is reported in the log. It never takes the app down.
-        thread.setUncaughtExceptionHandler { _, error -> Log.e(TAG, "The audio session failed", error) }
-        thread.start()
-        val handler = Handler(thread.looper).also { this.handler = it }
+        val handler = AudioThread.handler().also { this.handler = it }
         handler.post {
             session = AudioSession(CommunicationDevicePlatform(audioManager, handler)).also { it.start(route) }
         }
@@ -55,8 +50,34 @@ internal class AndroidAudioSession(context: Context) : CallAudioSession {
         val handler = handler ?: return
         this.handler = null
         handler.post { session?.end() }
-        // Ends the thread once it has done what was asked of it so far, the line above included.
-        handler.looper.quitSafely()
+    }
+}
+
+/**
+ * The thread the audio sessions of all calls work on, one after the other.
+ *
+ * It keeps what is asked of the phone's audio in the order it was asked,
+ * from one call to the next too: a call's end returns before the phone is
+ * put back, and the call after it must find the phone as that leaves it.
+ * With a thread for each call, the next call could read the phone's audio
+ * while the one before still had it set up, and put that back at its own end.
+ *
+ * The thread starts with the first call and stays for the ones after it.
+ */
+private object AudioThread {
+    private var thread: HandlerThread? = null
+
+    @Synchronized
+    fun handler(): Handler {
+        val running = thread?.takeIf { it.isAlive } ?: HandlerThread("FishAgentAudioSession").also {
+            // An audio session lets nothing fail on this thread. Should something else ever do,
+            // it ends the thread and is reported in the log, and the next call starts another
+            // thread. It never takes the app down.
+            it.setUncaughtExceptionHandler { _, error -> Log.e(TAG, "The audio thread failed", error) }
+            it.start()
+            thread = it
+        }
+        return Handler(running.looper)
     }
 }
 
