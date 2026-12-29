@@ -36,9 +36,15 @@ internal class FakeAudioPlatform(vararg routes: RouteType = arrayOf(SPEAKER, EAR
     /** Steps that throw, by the name they are logged under. */
     val failing = HashSet<String>()
 
+    /** What a failing step throws. */
+    var failure: (String) -> Throwable = { step -> IllegalStateException("$step failed") }
+
+    /** The phone answers with routes that cannot be read: a failure the session has no step for. */
+    var routesUnreadable = false
+
     private fun step(name: String) {
         log.add(name)
-        if (name.substringBefore(' ') in failing) throw IllegalStateException("$name failed")
+        if (name.substringBefore(' ') in failing) throw failure(name)
     }
 
     override var mode: Int = AudioManager.MODE_NORMAL
@@ -70,7 +76,13 @@ internal class FakeAudioPlatform(vararg routes: RouteType = arrayOf(SPEAKER, EAR
         hasFocus = false
     }
 
-    override fun availableRoutes(): Set<RouteType> = routes.toSet()
+    override fun availableRoutes(): Set<RouteType> = if (routesUnreadable) Unreadable else routes.toSet()
+
+    private object Unreadable : AbstractSet<RouteType>() {
+        override val size: Int get() = throw IllegalStateException("The routes cannot be read")
+
+        override fun iterator(): Iterator<RouteType> = throw IllegalStateException("The routes cannot be read")
+    }
 
     override fun select(route: RouteType): Boolean {
         step("select $route")
@@ -206,7 +218,7 @@ class AudioSessionTest {
         session.start(speaker)
 
         assertEquals(
-            listOf("microphoneMuted false", "requestFocus", "mode ${AudioManager.MODE_IN_COMMUNICATION}", "select SPEAKER"),
+            listOf("requestFocus", "mode ${AudioManager.MODE_IN_COMMUNICATION}", "select SPEAKER"),
             phone.takeLog(),
         )
         assertEquals(AudioManager.MODE_IN_COMMUNICATION, phone.mode)
@@ -565,13 +577,31 @@ class AudioSessionTest {
         assertEquals(0, timer.waiting)
     }
 
+    @Test
+    fun `a call without the audio focus leaves the phone's microphone mute as it is`() {
+        for (answer in listOf(AudioFocusAnswer.REFUSED, AudioFocusAnswer.DELAYED)) {
+            val phone = FakeAudioPlatform()
+            // Another app has the audio, a phone call for one, and its user muted it there.
+            phone.microphoneMuted = true
+            phone.focusAnswer = answer
+            phone.takeLog()
+            val session = AudioSession(phone, timer::later)
+
+            session.start(auto)
+            session.end()
+
+            assertEquals("$answer: the mute is never written", emptyList<String>(), phone.takeLog().filter { it.startsWith("microphoneMuted") })
+            assertTrue(phone.microphoneMuted)
+        }
+    }
+
     // ---- the end of a call ----
 
     @Test
     fun `the end puts the phone back as it was`() {
         val phone = FakeAudioPlatform()
         // A phone that is not in its plain state, so that putting back differs from resetting.
-        phone.mode = AudioManager.MODE_RINGTONE
+        phone.mode = AudioManager.MODE_IN_COMMUNICATION
         phone.microphoneMuted = true
         phone.speakerphoneOn = true
         phone.takeLog()
@@ -583,13 +613,46 @@ class AudioSessionTest {
         session.end()
 
         assertEquals(
-            listOf("clearSelection", "mode ${AudioManager.MODE_RINGTONE}", "microphoneMuted true", "speakerphoneOn true", "abandonFocus"),
+            listOf("clearSelection", "mode ${AudioManager.MODE_IN_COMMUNICATION}", "microphoneMuted true", "speakerphoneOn true", "abandonFocus"),
             phone.takeLog(),
         )
         assertNull(phone.selected)
         assertFalse(phone.hasFocus)
         assertNull(session.focus)
         assertNull("nobody is told about headsets anymore", phone.onRoutesChanged)
+    }
+
+    @Test
+    fun `a microphone the call did not unmute is not written at its end`() {
+        val phone = FakeAudioPlatform()
+        val session = AudioSession(phone, timer::later)
+        session.start(auto)
+        // Muted during the call by whoever has the audio by then: a phone call the user took.
+        phone.microphoneMuted = true
+        phone.takeLog()
+
+        session.end()
+
+        assertEquals(emptyList<String>(), phone.takeLog().filter { it.startsWith("microphoneMuted") })
+        assertTrue("the mute stays as that app set it", phone.microphoneMuted)
+    }
+
+    @Test
+    fun `a call that started during a phone call ends in the plain mode`() {
+        // From its ringing on. A phone call's mode is not an app's to ask for, so the call only takes back its own.
+        for (mode in listOf(AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL, AudioManager.MODE_CALL_SCREENING)) {
+            val phone = FakeAudioPlatform()
+            phone.mode = mode
+            phone.focusAnswer = AudioFocusAnswer.DELAYED
+            val session = AudioSession(phone, timer::later)
+            session.start(auto)
+            phone.takeLog()
+
+            session.end()
+
+            assertTrue("started in mode $mode", "mode ${AudioManager.MODE_NORMAL}" in phone.takeLog())
+            assertEquals(AudioManager.MODE_NORMAL, phone.mode)
+        }
     }
 
     @Test
@@ -651,26 +714,75 @@ class AudioSessionTest {
 
     @Test
     fun `a step that fails does not stop the ones after it`() {
-        val steps = listOf("microphoneMuted", "requestFocus", "mode", "select", "clearSelection", "speakerphoneOn", "abandonFocus")
+        val steps = listOf("requestFocus", "microphoneMuted", "mode", "select", "clearSelection", "speakerphoneOn", "abandonFocus")
+        // An exception, and an Error: a phone maker's Android that lacks a method fails with one.
+        val failures = listOf<(String) -> Throwable>({ IllegalStateException("$it failed") }, { NoSuchMethodError("$it is missing") })
         for (failing in steps) {
-            // One route, so that a route that fails has no next one to try.
-            val phone = FakeAudioPlatform(SPEAKER)
-            phone.failing.add(failing)
-            val session = AudioSession(phone, timer::later)
+            for (failure in failures) {
+                // One route, so that a route that fails has no next one to try.
+                val phone = FakeAudioPlatform(SPEAKER)
+                // Muted before the call, so that a call has every step to make.
+                phone.microphoneMuted = true
+                phone.takeLog()
+                phone.failing.add(failing)
+                phone.failure = failure
+                val session = AudioSession(phone, timer::later)
 
-            session.start(speaker)
-            session.end()
+                session.start(speaker)
+                session.end()
 
-            val asked = phone.takeLog().map { it.substringBefore(' ') }
-            assertEquals(
-                "with $failing failing, every step of a call is still made",
-                listOf(
-                    "microphoneMuted", "requestFocus", "mode", "select",
-                    "clearSelection", "mode", "microphoneMuted", "speakerphoneOn", "abandonFocus",
-                ),
-                asked,
-            )
+                // The microphone is unmuted with the focus, and muted again where the call unmuted it.
+                val unmute = if (failing == "requestFocus") emptyList() else listOf("microphoneMuted")
+                val muteAgain = if (failing == "requestFocus" || failing == "microphoneMuted") emptyList() else listOf("microphoneMuted")
+                assertEquals(
+                    "with $failing failing with ${failure(failing)}, every other step of a call is still made",
+                    listOf("requestFocus") + unmute + listOf("mode", "select", "clearSelection", "mode") + muteAgain +
+                        listOf("speakerphoneOn", "abandonFocus"),
+                    phone.takeLog().map { it.substringBefore(' ') },
+                )
+            }
         }
+    }
+
+    @Test
+    fun `a failure nobody foresaw puts the phone back and goes no further`() {
+        val phone = FakeAudioPlatform()
+        val session = AudioSession(phone, timer::later)
+        session.start(speaker)
+        phone.takeLog()
+        phone.routesUnreadable = true
+
+        // Android tells of a headset on the session's thread. What fails there must not end the thread.
+        phone.connect(BLUETOOTH)
+
+        assertEquals(
+            listOf("clearSelection", "mode ${AudioManager.MODE_NORMAL}", "speakerphoneOn false", "abandonFocus"),
+            phone.takeLog(),
+        )
+        assertNull("nobody is told about headsets anymore", phone.onRoutesChanged)
+        session.route(earpiece)
+        session.end()
+        assertEquals("the session is over", emptyList<String>(), phone.takeLog())
+    }
+
+    @Test
+    fun `a failure nobody foresaw at the start or at a route change goes no further either`() {
+        val phone = FakeAudioPlatform()
+        phone.routesUnreadable = true
+        val session = AudioSession(phone, timer::later)
+
+        session.start(speaker)
+
+        assertEquals("the phone is put back", AudioManager.MODE_NORMAL, phone.mode)
+        assertFalse(phone.hasFocus)
+
+        val other = FakeAudioPlatform()
+        val routed = AudioSession(other, timer::later)
+        routed.start(speaker)
+        other.routesUnreadable = true
+        routed.route(earpiece)
+        assertEquals("the phone is put back", AudioManager.MODE_NORMAL, other.mode)
+        assertFalse(other.hasFocus)
     }
 
     @Test
