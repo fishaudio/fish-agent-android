@@ -1280,6 +1280,51 @@ class ConversationTest {
     }
 
     @Test
+    fun `a call that starts held interrupts the agent when it begins to speak, once`() = runTest {
+        val (conversation, environment) = conversation()
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async { conversation.startSession(auth) }
+        runCurrent()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        environment.transport.connectGate!!.complete(Unit)
+        start.await()
+        agentReady(environment.transport)
+        assertEquals("the agent says nothing yet", 0, environment.interrupts())
+
+        // Its greeting, into a call nobody hears.
+        environment.transport.transcription("greeting", MessageRole.AGENT, "Hello", isFinal = false)
+        runCurrent()
+        assertEquals(1, environment.interrupts())
+
+        environment.transport.transcription("greeting", MessageRole.AGENT, "Hello, how", isFinal = false)
+        environment.transport.transcription("greeting", MessageRole.AGENT, "Hello, how", isFinal = true)
+        environment.transport.transcription("again", MessageRole.AGENT, "Are you there?", isFinal = false)
+        runCurrent()
+        assertEquals("a hold interrupts the agent once", 1, environment.interrupts())
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        environment.transport.transcription("answer", MessageRole.AGENT, "Yes", isFinal = false)
+        runCurrent()
+        assertEquals("and nothing after the hold", 1, environment.interrupts())
+    }
+
+    @Test
+    fun `a call that is held when it is live interrupts the agent at once, and not again when it speaks`() = runTest {
+        val (_, environment) = callOnTheLoudspeaker()
+        agentReady(environment.transport)
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        assertEquals(1, environment.interrupts())
+
+        environment.transport.transcription("late", MessageRole.AGENT, "One more thing", isFinal = false)
+        runCurrent()
+
+        assertEquals(1, environment.interrupts())
+    }
+
+    @Test
     fun `a call that ends while it is held is not held anymore, told before the end`() = runTest {
         val (conversation, environment, seen) = callOnTheLoudspeaker()
         environment.audioSessions.single().waitForFocus()

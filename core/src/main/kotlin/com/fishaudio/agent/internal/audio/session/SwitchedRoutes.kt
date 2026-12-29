@@ -13,7 +13,10 @@ import java.util.EnumSet
  *
  * The link is started once for each time the call moves to the headset, and
  * stopped when the call moves elsewhere or ends: Android counts the starts
- * of an app and holds the link for as long as one is not taken back.
+ * of an app and holds the link for as long as one is not taken back. A link
+ * that Android has dropped it does not bring back by itself, after a phone
+ * call for one, so the call's is stopped and started anew when the call
+ * asks for the headset again.
  */
 internal class SwitchedRoutes(
     private val speakerphone: (on: Boolean) -> Unit,
@@ -21,8 +24,10 @@ internal class SwitchedRoutes(
 ) {
     private var linkHeld = false
 
-    fun select(route: RouteType) {
+    /** Sends the call to [route]. [linkLost] says that the voice link is down, which matters for a link this still holds. */
+    fun select(route: RouteType, linkLost: Boolean = false) {
         speakerphone(route == RouteType.SPEAKER)
+        if (route == RouteType.BLUETOOTH && linkHeld && linkLost) holdLink(false)
         holdLink(route == RouteType.BLUETOOTH)
     }
 

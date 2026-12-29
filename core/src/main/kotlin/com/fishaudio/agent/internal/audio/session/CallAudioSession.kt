@@ -21,7 +21,9 @@ internal interface AudioSessionListener {
  * lasts. One serves one call and is not started again.
  *
  * Its methods are called on the main dispatcher and return at once. What they
- * ask for happens in the order they were called.
+ * ask for happens in the order they were called, from one session to the next
+ * too: a session that starts after another has ended finds the phone as that
+ * one put it back.
  */
 internal interface CallAudioSession {
     /** Sets the phone up for a call whose audio plays on [route], and tells [listener] about it until [end]. */

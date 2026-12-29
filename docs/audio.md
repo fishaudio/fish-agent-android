@@ -24,7 +24,7 @@ lifecycleScope.launch {
 
 ## Where the agent plays
 
-`setAudioOutput(route)` asks for a route, and `audioOutput` is the route that was asked for. `AUTO`, the default, plays on a connected Bluetooth headset, otherwise on a wired one, otherwise on the loudspeaker, and connecting or removing a headset during a call moves the call. `SPEAKER` is the loudspeaker, even with a headset connected. `EARPIECE` is the phone's receiver. `WIRED_HEADSET` is a headset on a cable or by USB. `BLUETOOTH` is a Bluetooth headset, and on Android 12 and later also a Bluetooth hearing aid. A route is a type of place, not one device: with two Bluetooth headsets connected, Android chooses between them. On Android 7 to 11 a Bluetooth headset has 5 seconds to take the call; when it does not, the call plays on the next route.
+`setAudioOutput(route)` asks for a route, and `audioOutput` is the route that was asked for. `AUTO`, the default, plays on a connected Bluetooth headset, otherwise on a wired one, otherwise on the loudspeaker, and connecting or removing a headset during a call moves the call. `SPEAKER` is the loudspeaker, even with a headset connected. `EARPIECE` is the phone's receiver. `WIRED_HEADSET` is a headset on a cable or by USB. `BLUETOOTH` is a Bluetooth headset, and on Android 12 and later also a Bluetooth hearing aid. A route is a type of place, not one device: with two Bluetooth headsets connected, Android chooses between them. On Android 7 to 11 a Bluetooth headset has 5 seconds to take the call; when it does not, the call plays on the next route. It stays in `availableAudioOutputs`, and asking for it again gives it another 5 seconds. A headset whose voice link drops during a call is asked for again and has the same 5 seconds.
 
 ### Where it plays right now
 
@@ -103,9 +103,10 @@ conversation.onHold.collect { held -> holdBanner.isVisible = held }
 
 - **`micMuted` and `outputVolume` stay the app's own.** A hold changes neither. `setMicMuted` and `setOutputVolume` during a hold are kept, and apply when the call resumes.
 - **A call is held only while Android has promised to give the audio back.** That is how Android reports a phone call or a voice message being recorded. An app that takes the audio for good, a music player that starts for one, does not hold the call: the call goes on beside it, and after that it does not have the audio focus anymore, so a phone call later in the same call does not hold it either. Audio that only asks others to play lower, a navigation prompt for one, does not hold the call.
-- **A call started during a phone call starts held** on Android 8 and later, and resumes when the phone call ends. Android 7 refuses the audio outright there, and the call runs beside the phone call.
+- **A call started during a phone call starts held** on Android 8 and later, and resumes when the phone call ends. The agent's greeting is interrupted like anything it was saying when a hold began, so nobody has spoken when the call resumes. Android 7 refuses the audio outright there, and the call runs beside the phone call.
+- **The phone's audio is the other app's for that time.** While a call waits for the audio, the SDK changes neither the audio mode nor the route, nor the phone's own microphone mute. `setAudioOutput` is kept and a headset that is connected is in `availableAudioOutputs`, and the call moves when it has the audio again. A call that started held has no `activeAudioOutput` until then. A call that ends during that time takes back its own requests and leaves the mute and the loudspeaker as the other app has them, a phone call for one. This does not depend on `holdOnAudioFocusLoss`.
 - **The agent does not know about a hold.** The SDK sends it nothing while the call is held, so an agent that hangs up after a time of silence does so on a held call too. An agent made in the console hangs up after 60 seconds of silence unless that setting is changed, so a phone call of more than a minute ends the call with the agent. Raise the agent's silence hangup to allow longer holds.
-- **The microphone's frame listener is not called during a hold**, as while muted, and `MutedSpeech` is not emitted.
+- **The microphone's frame listener is not called during a hold**, as while muted, `inputLevel` is 0 and `MutedSpeech` is not emitted.
 
 To let a call take no notice of other apps' audio, as before 1.2.0:
 
