@@ -41,11 +41,13 @@ android {
             it.systemProperty("fishAgent.fixtures", file("src/test/resources/fixtures").path)
             it.inputs.dir(file("src/test/resources/fixtures"))
             // The tests of the version the docs name, and of the links between the docs, read these.
-            it.inputs.files(
-                rootProject.files("gradle.properties", "README.md", "CONTRIBUTING.md", "RELEASING.md", "CHANGELOG.md"),
-                rootProject.files("example/README.md", "example/app/build.gradle.kts"),
-                rootProject.fileTree("docs") { include("*.md") },
-            )
+            val pages = rootProject.files("README.md", "CONTRIBUTING.md", "RELEASING.md", "CHANGELOG.md", "example/README.md") +
+                rootProject.fileTree("docs") { include("*.md") }
+            it.inputs.files(pages, rootProject.files("gradle.properties", "example/app/build.gradle.kts"))
+            // What a link points at has to be there, and a page it points into has to have the heading.
+            val linked = provider { linkedFrom(pages.files) }
+            it.inputs.property("fishAgent.linked", linked.map { targets -> targets.map { "${it.relativeTo(rootDir)}: ${kindOf(it)}" } })
+            it.inputs.files(linked.map { targets -> targets.filter { it.isFile && it.extension == "md" } })
             // The tests of the API file and of the source layout read these.
             it.inputs.file(file("api/core.api"))
             it.inputs.dir(file("src/main/kotlin"))
@@ -193,4 +195,28 @@ publishing {
             url = uri(layout.buildDirectory.dir("staging-repo"))
         }
     }
+}
+
+/**
+ * The files and folders of the repository that [pages] link to. The test of
+ * the links reads the pages and looks for these. Without them among the
+ * inputs of the unit tests, a target that is renamed or deleted leaves every
+ * input as it was, and the test passes from the build cache without running.
+ *
+ * It takes every `](target)` of a page, code blocks included, where the test
+ * leaves those out: one input too many reruns the tests, one too few hides a
+ * broken link.
+ */
+fun linkedFrom(pages: Set<File>): List<File> =
+    pages.flatMap { page ->
+        Regex("""]\(([^)\s#]+)""").findAll(page.readText()).map { it.groupValues[1] }
+            .filterNot { Regex("^[a-z]+:").containsMatchIn(it) }
+            .map { page.parentFile.resolve(it).normalize() }
+    }.distinct().sorted()
+
+/** Whether a link's target is there. Of a file that is no page only this matters, not what is in it. */
+fun kindOf(target: File): String = when {
+    target.isDirectory -> "folder"
+    target.isFile -> "file"
+    else -> "missing"
 }
