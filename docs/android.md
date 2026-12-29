@@ -99,7 +99,7 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
     val conversation = Conversation(application)
 
     /** Why the last start failed, for whichever Activity is there to show it. */
-    val startError = MutableStateFlow<FishAgentException?>(null)
+    val startError = MutableStateFlow<Exception?>(null)
 
     fun startCall() {
         viewModelScope.launch {
@@ -109,7 +109,11 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
                 conversation.startSession(SessionAuth.Token(token))
             } catch (_: ConversationStartCancelledException) {
                 // The user hung up while the call was starting.
-            } catch (error: FishAgentException) {
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                // A FishAgentException when the call did not start: its code says why. Anything else
+                // is the request to your backend that failed, or an answer that is no session token.
                 startError.value = error
             }
         }
