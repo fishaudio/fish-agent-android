@@ -13,6 +13,8 @@ import com.fishaudio.agent.internal.audio.session.AudioSessionListener
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,12 +36,14 @@ class AudioSessionTest {
             audioManager.isSpeakerphoneOn = value
         }
     private var speakerphoneBeforeTheTest = false
+    private var microphoneMutedBeforeTheTest = false
 
     @Before
     fun setUp() {
         // An app on the screen: Android gives the audio mode to no other.
         screen = ActivityScenario.launch(ForegroundActivity::class.java)
         speakerphoneBeforeTheTest = speakerphone
+        microphoneMutedBeforeTheTest = audioManager.isMicrophoneMute
     }
 
     @After
@@ -50,7 +54,10 @@ class AudioSessionTest {
             audioManager.abandonAudioFocus(otherPlayer)
             // An end returns before the phone is put back. The next test reads the phone's audio as it starts.
             awaitCondition("the phone to leave communication mode") { audioManager.mode != AudioManager.MODE_IN_COMMUNICATION }
+            // The call puts its switches back right after the mode. Then the test puts back what it changed.
+            Thread.sleep(500)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) speakerphone = speakerphoneBeforeTheTest
+            audioManager.isMicrophoneMute = microphoneMutedBeforeTheTest
         } finally {
             screen.close()
         }
@@ -116,6 +123,42 @@ class AudioSessionTest {
 
         assertEquals(emptyList<Boolean>(), heard.waiting.toList())
         assertEquals("the call goes on", AudioManager.MODE_IN_COMMUNICATION, audioManager.mode)
+    }
+
+    @Test
+    fun aCallThatEndsWhileAnotherPlayerHasTheAudioDoesNotMuteThePhonesMicrophoneAgain() {
+        // Muted for the whole phone before the call, so that the call is what unmutes it.
+        audioManager.isMicrophoneMute = true
+        Thread.sleep(500)
+        assumeTrue("this device lets an app mute the phone's microphone", audioManager.isMicrophoneMute)
+        val heard = Heard()
+        val started = AndroidAudioSession(targetContext).also { session = it }
+        started.start(AudioOutputRoute.SPEAKER, heard)
+        awaitCondition("the call to unmute the phone's microphone") { !audioManager.isMicrophoneMute }
+
+        // From here on the microphone is the other player's, as it is a phone call's.
+        otherPlayerTakesTheAudio(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        awaitCondition("the call to wait for the audio") { heard.waiting.toList() == listOf(true) }
+        started.end()
+
+        awaitCondition("the phone to leave communication mode") { audioManager.mode != AudioManager.MODE_IN_COMMUNICATION }
+        // The mute is put back right after the mode, where it is put back at all.
+        Thread.sleep(1_000)
+        assertFalse("the microphone stays as the other player has it", audioManager.isMicrophoneMute)
+    }
+
+    @Test
+    fun aCallThatEndsWithTheAudioMutesThePhonesMicrophoneAgainWhereItUnmutedIt() {
+        audioManager.isMicrophoneMute = true
+        Thread.sleep(500)
+        assumeTrue("this device lets an app mute the phone's microphone", audioManager.isMicrophoneMute)
+        val started = AndroidAudioSession(targetContext).also { session = it }
+        started.start(AudioOutputRoute.SPEAKER, Heard())
+        awaitCondition("the call to unmute the phone's microphone") { !audioManager.isMicrophoneMute }
+
+        started.end()
+
+        awaitCondition("the phone's microphone muted as before the call") { audioManager.isMicrophoneMute }
     }
 
     // ---- every version: the routes a call tells ----
