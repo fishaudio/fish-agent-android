@@ -40,10 +40,27 @@ object Commands {
  * on (debug builds by default).
  */
 class CommandActivity : Activity() {
+    private var tookOne = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        take(intent)
+    }
+
+    // A command that comes while this one is on its way to the front waits
+    // for it (singleTop in the manifest), and Android hands it over before
+    // onResume.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+    }
+
+    // An Activity that shows nothing has to finish before onResume returns.
+    override fun onResume() {
+        super.onResume()
+        if (isFinishing) return
         // Alone in its task: the app had no screen open.
-        val opensTheApp = take(intent) && isTaskRoot
+        val opensTheApp = tookOne && isTaskRoot
         finish()
         // The main screen gets a task of its own. In this one it would stay
         // under this command's Intent, and Android would take every later
@@ -53,17 +70,10 @@ class CommandActivity : Activity() {
         if (opensTheApp) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    // A command sent before this one is gone comes here (singleTop in the manifest).
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        take(intent)
-    }
-
-    /** Hands the command over. False when the Intent carries none, or automation is off. */
-    private fun take(intent: Intent): Boolean {
+    private fun take(intent: Intent) {
         val name = intent.getStringExtra("cmd")
-        if (!BuildConfig.AUTOMATION || name == null) return false
+        if (!BuildConfig.AUTOMATION || name == null) return
         Commands.send(Command(name, intent.getStringExtra("text")))
-        return true
+        tookOne = true
     }
 }
