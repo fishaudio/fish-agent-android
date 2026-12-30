@@ -42,12 +42,28 @@ object Commands {
 class CommandActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val name = intent.getStringExtra("cmd")
-        if (BuildConfig.AUTOMATION && name != null) {
-            Commands.send(Command(name, intent.getStringExtra("text")))
-            // Alone in its task: the app had no screen open.
-            if (isTaskRoot) startActivity(Intent(this, MainActivity::class.java))
-        }
+        // Alone in its task: the app had no screen open.
+        val opensTheApp = take(intent) && isTaskRoot
         finish()
+        // The main screen gets a task of its own. In this one it would stay
+        // under this command's Intent, and Android would take every later
+        // command for another start of the same task: it would bring the task
+        // to the front and deliver nothing. Started after finish(), it does
+        // not go to a task that is on its way out.
+        if (opensTheApp) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    // A command sent before this one is gone comes here (singleTop in the manifest).
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+    }
+
+    /** Hands the command over. False when the Intent carries none, or automation is off. */
+    private fun take(intent: Intent): Boolean {
+        val name = intent.getStringExtra("cmd")
+        if (!BuildConfig.AUTOMATION || name == null) return false
+        Commands.send(Command(name, intent.getStringExtra("text")))
+        return true
     }
 }
