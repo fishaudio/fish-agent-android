@@ -64,6 +64,23 @@ for (const { name, apk } of builds) {
       await backend?.close();
     });
 
+    // Before anything has opened the app. The first command finds no screen
+    // of it and opens the main screen. The commands after it arrive too: the
+    // one sent while the app is still starting, and the ones sent once it shows.
+    test("a command opens the app when no screen of it is open, and the commands after it arrive too", LIMIT, async () => {
+      await command("tab", "events");
+      await command("tab", "transcript");
+      await logcat.waitFor(/^cmd cmd=tab text=transcript$/);
+      await command("tab", "audio");
+      await logcat.waitFor(/^cmd cmd=tab text=audio$/);
+      await command("tab", "chat");
+      await logcat.waitFor(/^cmd cmd=tab text=chat$/);
+      assert.deepEqual(
+        logcat.events.filter((event) => event.startsWith("cmd ")),
+        ["cmd cmd=tab text=events", "cmd cmd=tab text=transcript", "cmd cmd=tab text=audio", "cmd cmd=tab text=chat"],
+      );
+    });
+
     test("starts idle", LIMIT, async () => {
       await launch();
       await logcat.waitFor(/^launch mutedSpeechDetection=false$/);
