@@ -1,6 +1,7 @@
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
 import kotlinx.validation.KotlinApiBuildTask
 import kotlinx.validation.KotlinApiCompareTask
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
@@ -16,6 +17,27 @@ val sdkVersion: String = providers.gradleProperty("VERSION_NAME").get()
 group = "com.fishaudio.agent"
 version = sdkVersion
 
+// An app can move LiveKit to a newer 2.x than the one the SDK is compiled
+// against. -PlivekitRuntimeVersion=… gives the tests the LiveKit such an app
+// would have: the SDK's classes stay compiled against the version in
+// libs.versions.toml, as a release's are, and only what the tests run with
+// changes. The weekly CI job uses it with the newest release.
+val livekitCompiledAgainst: String = libs.versions.livekit.get()
+val livekitForTests: String =
+    providers.gradleProperty("livekitRuntimeVersion").orNull?.takeIf { it.isNotBlank() } ?: livekitCompiledAgainst
+if (livekitForTests != livekitCompiledAgainst) {
+    configurations
+        .matching { it.name.endsWith("UnitTestRuntimeClasspath") || it.name.endsWith("AndroidTestRuntimeClasspath") }
+        .configureEach {
+            resolutionStrategy.eachDependency {
+                if (requested.group == "io.livekit" && requested.name == "livekit-android") {
+                    useVersion(livekitForTests)
+                    because("-PlivekitRuntimeVersion")
+                }
+            }
+        }
+}
+
 android {
     namespace = "com.fishaudio.agent"
     compileSdk = 36
@@ -24,6 +46,8 @@ android {
         minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // A test on the device checks that this is the LiveKit it runs with.
+        testInstrumentationRunnerArguments["fishAgent.livekit"] = livekitForTests
     }
 
     compileOptions {
@@ -35,6 +59,8 @@ android {
         // android.util.Log is a stub on the JVM; let it return defaults instead of throwing.
         unitTests.isReturnDefaultValues = true
         unitTests.all {
+            // A test checks that this is the LiveKit on its classpath.
+            it.systemProperty("fishAgent.livekit", livekitForTests)
             // Tests read gradle.properties to check the version reached the code.
             it.systemProperty("fishAgent.versionFile", rootProject.file("gradle.properties").path)
             // The conformance fixtures shared with the other SDKs, copied by scripts/sync-fixtures.sh.
@@ -43,6 +69,11 @@ android {
             // The tests of the API file and of the source layout read these.
             it.inputs.file(file("api/core.api"))
             it.inputs.dir(file("src/main/kotlin"))
+            // The POM as it would be published, for the test of what an app's Kotlin compiler has to read.
+            val pom = layout.buildDirectory.file("publications/maven/pom-default.xml")
+            it.dependsOn("generatePomFileForMavenPublication")
+            it.systemProperty("fishAgent.pom", pom.get().asFile.path)
+            it.inputs.file(pom)
         }
     }
 }
@@ -50,6 +81,19 @@ android {
 kotlin {
     // Every public declaration must say so: nothing becomes API by accident.
     explicitApi()
+
+    // What an app's compiler has to read. A Kotlin compiler reads the classes of
+    // its own language version and of the next one, so these two lines are what
+    // lets an app built with Kotlin 2.1 use the SDK. Without them they would
+    // follow the compiler the Android Gradle Plugin brings, and an upgrade of
+    // the plugin would raise what apps need without a word.
+    compilerOptions {
+        languageVersion.set(KotlinVersion.KOTLIN_2_2)
+        apiVersion.set(KotlinVersion.KOTLIN_2_2)
+    }
+
+    // The same for the standard library the POM names: an app's compiler reads that too.
+    coreLibrariesVersion = "2.2.10"
 }
 
 // The version reaches the code as an internal Kotlin constant. AGP's BuildConfig
@@ -91,11 +135,11 @@ dependencies {
     // Never in the public API: apps must not need these libraries to call the SDK,
     // and can move LiveKit to a newer 2.x themselves.
     implementation(libs.serialization.json)
-    // -PlivekitVersion=… builds against another LiveKit release (the weekly CI job uses it).
-    implementation(providers.gradleProperty("livekitVersion").map { "io.livekit:livekit-android:$it" }.orElse(libs.livekit.map { it.toString() }))
+    implementation(libs.livekit)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.asm)
 
     // Tests that need a device or an emulator, in src/androidTest.
     androidTestImplementation(libs.androidx.test.core)
