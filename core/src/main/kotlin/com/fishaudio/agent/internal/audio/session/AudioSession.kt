@@ -3,8 +3,16 @@ package com.fishaudio.agent.internal.audio.session
 import android.media.AudioManager
 import android.util.Log
 import com.fishaudio.agent.audio.AudioOutputRoute
+import java.util.EnumSet
 
 private const val TAG = "FishAgent"
+
+/**
+ * How long a route may take to carry call audio after Android took the
+ * request for it. A Bluetooth voice link that is not up by then is not
+ * coming.
+ */
+internal const val ROUTE_TIMEOUT_MILLIS = 5_000L
 
 /**
  * The route call audio goes to when the app asked for [requested] and
@@ -43,12 +51,12 @@ private val EARPIECE_FIRST = listOf(RouteType.EARPIECE, RouteType.BLUETOOTH, Rou
  * that app's and the session leaves it alone, and the mode it ends in is not
  * one that only a phone call has.
  *
- * Used on one thread only, the one [platform] calls back on. One session
- * serves one call: [start], any number of [route], [end]. Nothing it is
- * asked, by a call or by Android, fails on that thread: other calls work on
- * it after this one.
+ * Used on one thread only, the one [platform] calls back on and [later] runs
+ * its tasks on. One session serves one call: [start], any number of [route],
+ * [end]. Nothing it is asked, by a call or by Android, fails on that thread:
+ * other calls work on it after this one.
  */
-internal class AudioSession(private val platform: AudioPlatform) {
+internal class AudioSession(private val platform: AudioPlatform, private val later: Later) {
     /** The phone's audio before the call. Set from [start] to [end]. */
     private var before: PhoneAudio? = null
 
@@ -56,6 +64,16 @@ internal class AudioSession(private val platform: AudioPlatform) {
 
     /** Where this session last sent call audio. */
     private var selected: RouteType? = null
+
+    /**
+     * Routes that took the request and then never carried call audio. They
+     * are left out of the choice until the phone loses them, a headset that
+     * is turned off for one, or the app asks for a route again.
+     */
+    private val failed = EnumSet.noneOf(RouteType::class.java)
+
+    /** Takes back the check of whether [selected] carries call audio. */
+    private var cancelCheck: (() -> Unit)? = null
 
     /** Whether this session took the phone's microphone mute off. Only then does it put the mute back on. */
     private var unmuted = false
@@ -88,6 +106,8 @@ internal class AudioSession(private val platform: AudioPlatform) {
     /** Changes the requested route. Before [start] and after [end] it does nothing. */
     fun route(route: AudioOutputRoute) = unfailing {
         if (before == null) return@unfailing
+        // Another request is a new try for a route that failed.
+        if (route != requested) failed.clear()
         requested = route
         applyRoute()
     }
@@ -100,12 +120,32 @@ internal class AudioSession(private val platform: AudioPlatform) {
     private fun applyRoute() {
         if (before == null) return
         val available = attempt("read the audio routes") { platform.availableRoutes() } ?: return
-        val route = routeFor(requested, available)
+        failed.retainAll(available)
+        val route = routeFor(requested, available - failed)
         if (route == selected) return
+        stopChecking()
         selected = route
         if (route == null) return
         val taken = attempt("route call audio to $route") { platform.select(route) }
         if (taken == false) Log.w(TAG, "Android did not route call audio to $route")
+        if (taken == true && attempt("see whether $route carries call audio") { platform.isActive(route) } == false) {
+            cancelCheck = later(ROUTE_TIMEOUT_MILLIS) { unfailing { giveUpOn(route) } }
+        }
+    }
+
+    /** [route] had its time. If it still carries no call audio, the call moves to the next route in the order. */
+    private fun giveUpOn(route: RouteType) {
+        cancelCheck = null
+        if (before == null || selected != route) return
+        if (attempt("see whether $route carries call audio") { platform.isActive(route) } != false) return
+        Log.w(TAG, "$route did not carry call audio after $ROUTE_TIMEOUT_MILLIS ms. The call moves to the next route.")
+        failed.add(route)
+        applyRoute()
+    }
+
+    private fun stopChecking() {
+        cancelCheck?.invoke()
+        cancelCheck = null
     }
 
     fun end() = unfailing(::putBack)
@@ -113,7 +153,9 @@ internal class AudioSession(private val platform: AudioPlatform) {
     private fun putBack() {
         val before = before ?: return
         this.before = null
+        stopChecking()
         selected = null
+        failed.clear()
         focus = null
         attempt("stop watching the audio routes") { platform.onRoutesChanged = null }
         attempt("give back the audio route") { platform.clearSelection() }

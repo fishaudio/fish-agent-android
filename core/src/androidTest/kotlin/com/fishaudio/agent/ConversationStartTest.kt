@@ -98,10 +98,7 @@ class ConversationStartTest {
         awaitNoCallService()
     }
 
-    /**
-     * The start gets as far as the room, so the phone was set up for a call:
-     * by the SDK's audio session on Android 12 and later, by LiveKit before.
-     */
+    /** The start gets as far as the room, so the phone was set up for a call. */
     @Test
     fun aFailedStartLeavesThePhonesAudioAsItWas() {
         val audioManager = targetContext.getSystemService(AudioManager::class.java)

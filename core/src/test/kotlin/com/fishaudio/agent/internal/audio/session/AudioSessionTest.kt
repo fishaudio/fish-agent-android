@@ -30,6 +30,9 @@ internal class FakeAudioPlatform(vararg routes: RouteType = arrayOf(SPEAKER, EAR
     /** Routes Android does not take a request for. */
     val refused = HashSet<RouteType>()
 
+    /** Routes that take the request and carry no call audio yet: a Bluetooth headset whose voice link is not up. */
+    val notUp = HashSet<RouteType>()
+
     /** Steps that throw, by the name they are logged under. */
     val failing = HashSet<String>()
 
@@ -88,6 +91,8 @@ internal class FakeAudioPlatform(vararg routes: RouteType = arrayOf(SPEAKER, EAR
         return true
     }
 
+    override fun isActive(route: RouteType): Boolean = route !in notUp
+
     override fun clearSelection() {
         step("clearSelection")
         selected = null
@@ -109,7 +114,35 @@ internal class FakeAudioPlatform(vararg routes: RouteType = arrayOf(SPEAKER, EAR
     fun takeLog(): List<String> = log.toList().also { log.clear() }
 }
 
+/** The audio session's clock, faked: a task runs when the test lets its time pass. */
+internal class FakeTimer {
+    private class Task(val due: Long, val run: () -> Unit)
+
+    private var now = 0L
+    private val tasks = ArrayList<Task>()
+
+    /** Tasks that wait for their time. */
+    val waiting: Int get() = tasks.size
+
+    /** The audio session's [Later]. */
+    fun later(delayMillis: Long, task: () -> Unit): () -> Unit {
+        val waits = Task(now + delayMillis, task)
+        tasks.add(waits)
+        return { tasks.remove(waits) }
+    }
+
+    fun pass(millis: Long) {
+        now += millis
+        while (true) {
+            val due = tasks.filter { it.due <= now }.minByOrNull { it.due } ?: return
+            tasks.remove(due)
+            due.run()
+        }
+    }
+}
+
 class AudioSessionTest {
+    private val timer = FakeTimer()
     private val auto = AudioOutputRoute.AUTO
     private val speaker = AudioOutputRoute.SPEAKER
     private val earpiece = AudioOutputRoute.EARPIECE
@@ -179,7 +212,7 @@ class AudioSessionTest {
     @Test
     fun `a start sets the phone up for a call, in the order Android needs`() {
         val phone = FakeAudioPlatform()
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
 
         session.start(speaker)
 
@@ -196,7 +229,7 @@ class AudioSessionTest {
     @Test
     fun `each requested route is sent where the phone has it`() {
         val phone = FakeAudioPlatform(SPEAKER, EARPIECE, BLUETOOTH)
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
 
         session.start(auto)
         assertEquals(BLUETOOTH, phone.selected)
@@ -211,7 +244,7 @@ class AudioSessionTest {
     @Test
     fun `a route that is already where call audio goes is not asked for again`() {
         val phone = FakeAudioPlatform()
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
         session.start(auto)
         phone.takeLog()
 
@@ -225,7 +258,7 @@ class AudioSessionTest {
     @Test
     fun `a headset connected or removed during a call moves AUTO`() {
         val phone = FakeAudioPlatform()
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
         session.start(auto)
         assertEquals(SPEAKER, phone.selected)
 
@@ -242,7 +275,7 @@ class AudioSessionTest {
     @Test
     fun `AUTO chosen during a call follows headsets from then on`() {
         val phone = FakeAudioPlatform()
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
         session.start(speaker)
         session.route(auto)
 
@@ -254,7 +287,7 @@ class AudioSessionTest {
     @Test
     fun `a headset does not move a call on the loudspeaker`() {
         val phone = FakeAudioPlatform()
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
         session.start(speaker)
         phone.takeLog()
 
@@ -268,7 +301,7 @@ class AudioSessionTest {
     @Test
     fun `a call on the earpiece moves to a wired headset and back`() {
         val phone = FakeAudioPlatform()
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
         session.start(earpiece)
         assertEquals(EARPIECE, phone.selected)
 
@@ -285,7 +318,7 @@ class AudioSessionTest {
         for (answer in listOf(AudioFocusAnswer.REFUSED, AudioFocusAnswer.DELAYED)) {
             val phone = FakeAudioPlatform()
             phone.focusAnswer = answer
-            val session = AudioSession(phone)
+            val session = AudioSession(phone, timer::later)
 
             session.start(auto)
 
@@ -293,6 +326,136 @@ class AudioSessionTest {
             assertEquals("$answer: the phone is set up all the same", AudioManager.MODE_IN_COMMUNICATION, phone.mode)
             assertEquals(SPEAKER, phone.selected)
         }
+    }
+
+    // ---- a route that does not come up ----
+
+    private fun phoneWithSlowHeadset(vararg more: RouteType) =
+        FakeAudioPlatform(SPEAKER, EARPIECE, BLUETOOTH, *more).apply { notUp.add(BLUETOOTH) }
+
+    @Test
+    fun `a route that carries call audio at once is not looked at again`() {
+        val phone = FakeAudioPlatform(SPEAKER, EARPIECE, BLUETOOTH)
+        AudioSession(phone, timer::later).start(auto)
+
+        assertEquals(BLUETOOTH, phone.selected)
+        assertEquals(0, timer.waiting)
+    }
+
+    @Test
+    fun `a headset whose voice link does not come up in time gives way to the next route`() {
+        val phone = phoneWithSlowHeadset()
+        AudioSession(phone, timer::later).start(auto)
+        assertEquals(BLUETOOTH, phone.selected)
+        phone.takeLog()
+
+        timer.pass(ROUTE_TIMEOUT_MILLIS - 1)
+        assertEquals("the link still has time", emptyList<String>(), phone.takeLog())
+
+        timer.pass(1)
+        assertEquals(listOf("select $SPEAKER"), phone.takeLog())
+        assertEquals("the call goes on", AudioManager.MODE_IN_COMMUNICATION, phone.mode)
+        assertEquals(0, timer.waiting)
+    }
+
+    @Test
+    fun `the next route is the next in the requested order`() {
+        val wired = phoneWithSlowHeadset(WIRED_HEADSET)
+        AudioSession(wired, timer::later).start(auto)
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        assertEquals(WIRED_HEADSET, wired.selected)
+
+        // A tablet asked for the earpiece it does not have: the headset first, then the loudspeaker.
+        val tablet = FakeAudioPlatform(SPEAKER, BLUETOOTH).apply { notUp.add(BLUETOOTH) }
+        AudioSession(tablet, timer::later).start(earpiece)
+        assertEquals(BLUETOOTH, tablet.selected)
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        assertEquals(SPEAKER, tablet.selected)
+    }
+
+    @Test
+    fun `a voice link that comes up in time keeps the call on the headset`() {
+        val phone = phoneWithSlowHeadset()
+        AudioSession(phone, timer::later).start(auto)
+        phone.takeLog()
+
+        timer.pass(1_200)
+        phone.notUp.remove(BLUETOOTH)
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+
+        assertEquals(BLUETOOTH, phone.selected)
+        assertEquals(emptyList<String>(), phone.takeLog())
+    }
+
+    @Test
+    fun `a headset that failed is not tried again until it is connected anew`() {
+        val phone = phoneWithSlowHeadset()
+        AudioSession(phone, timer::later).start(auto)
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        phone.takeLog()
+
+        phone.connect(WIRED_HEADSET)
+        assertEquals("the failed headset is passed over", listOf("select $WIRED_HEADSET"), phone.takeLog())
+        phone.remove(WIRED_HEADSET)
+        assertEquals(listOf("select $SPEAKER"), phone.takeLog())
+
+        phone.remove(BLUETOOTH)
+        phone.notUp.remove(BLUETOOTH)
+        phone.connect(BLUETOOTH)
+        assertEquals(listOf("select $BLUETOOTH"), phone.takeLog())
+        assertEquals(0, timer.waiting)
+    }
+
+    @Test
+    fun `asking for another route gives a failed headset a new try, asking for the same one does not`() {
+        val phone = phoneWithSlowHeadset()
+        val session = AudioSession(phone, timer::later)
+        session.start(auto)
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        phone.takeLog()
+
+        session.route(auto)
+        assertEquals("the same request again", emptyList<String>(), phone.takeLog())
+
+        session.route(speaker)
+        session.route(auto)
+        assertEquals(listOf("select $BLUETOOTH"), phone.takeLog())
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        assertEquals("and it has the same time to come up", listOf("select $SPEAKER"), phone.takeLog())
+    }
+
+    @Test
+    fun `a call that moves on or ends does not wait for the headset anymore`() {
+        val moved = phoneWithSlowHeadset()
+        val session = AudioSession(moved, timer::later)
+        session.start(auto)
+        session.route(speaker)
+        assertEquals(0, timer.waiting)
+        moved.takeLog()
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        assertEquals(emptyList<String>(), moved.takeLog())
+
+        val ended = phoneWithSlowHeadset()
+        AudioSession(ended, timer::later).apply {
+            start(auto)
+            end()
+        }
+        assertEquals(0, timer.waiting)
+        ended.takeLog()
+        timer.pass(ROUTE_TIMEOUT_MILLIS)
+        assertEquals(emptyList<String>(), ended.takeLog())
+    }
+
+    @Test
+    fun `a headset removed while its voice link comes up moves the call at once`() {
+        val phone = phoneWithSlowHeadset()
+        AudioSession(phone, timer::later).start(auto)
+        phone.takeLog()
+
+        phone.remove(BLUETOOTH)
+
+        assertEquals(listOf("select $SPEAKER"), phone.takeLog())
+        assertEquals(0, timer.waiting)
     }
 
     @Test
@@ -303,7 +466,7 @@ class AudioSessionTest {
             phone.microphoneMuted = true
             phone.focusAnswer = answer
             phone.takeLog()
-            val session = AudioSession(phone)
+            val session = AudioSession(phone, timer::later)
 
             session.start(auto)
             session.end()
@@ -323,7 +486,7 @@ class AudioSessionTest {
         phone.microphoneMuted = true
         phone.speakerphoneOn = true
         phone.takeLog()
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
         session.start(auto)
         assertFalse("a call needs the microphone", phone.microphoneMuted)
         phone.takeLog()
@@ -343,7 +506,7 @@ class AudioSessionTest {
     @Test
     fun `a microphone the call did not unmute is not written at its end`() {
         val phone = FakeAudioPlatform()
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
         session.start(auto)
         // Muted during the call by whoever has the audio by then: a phone call the user took.
         phone.microphoneMuted = true
@@ -362,7 +525,7 @@ class AudioSessionTest {
             val phone = FakeAudioPlatform()
             phone.mode = mode
             phone.focusAnswer = AudioFocusAnswer.DELAYED
-            val session = AudioSession(phone)
+            val session = AudioSession(phone, timer::later)
             session.start(auto)
             phone.takeLog()
 
@@ -376,7 +539,7 @@ class AudioSessionTest {
     @Test
     fun `nothing is asked of the phone before the start or after the end`() {
         val phone = FakeAudioPlatform()
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
 
         session.route(speaker)
         session.end()
@@ -401,7 +564,7 @@ class AudioSessionTest {
     fun `a route Android does not take leaves the call running`() {
         val phone = FakeAudioPlatform(SPEAKER, EARPIECE, BLUETOOTH)
         phone.refused.add(BLUETOOTH)
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
 
         session.start(auto)
 
@@ -428,7 +591,7 @@ class AudioSessionTest {
                 phone.takeLog()
                 phone.failing.add(failing)
                 phone.failure = failure
-                val session = AudioSession(phone)
+                val session = AudioSession(phone, timer::later)
 
                 session.start(speaker)
                 session.end()
@@ -449,7 +612,7 @@ class AudioSessionTest {
     @Test
     fun `a failure nobody foresaw puts the phone back and goes no further`() {
         val phone = FakeAudioPlatform()
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
         session.start(speaker)
         phone.takeLog()
         phone.routesUnreadable = true
@@ -471,7 +634,7 @@ class AudioSessionTest {
     fun `a failure nobody foresaw at the start or at a route change goes no further either`() {
         val phone = FakeAudioPlatform()
         phone.routesUnreadable = true
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
 
         session.start(speaker)
 
@@ -479,7 +642,7 @@ class AudioSessionTest {
         assertFalse(phone.hasFocus)
 
         val other = FakeAudioPlatform()
-        val routed = AudioSession(other)
+        val routed = AudioSession(other, timer::later)
         routed.start(speaker)
         other.routesUnreadable = true
         routed.route(earpiece)
@@ -491,7 +654,7 @@ class AudioSessionTest {
     fun `a focus request that fails counts as refused`() {
         val phone = FakeAudioPlatform()
         phone.failing.add("requestFocus")
-        val session = AudioSession(phone)
+        val session = AudioSession(phone, timer::later)
 
         session.start(auto)
 

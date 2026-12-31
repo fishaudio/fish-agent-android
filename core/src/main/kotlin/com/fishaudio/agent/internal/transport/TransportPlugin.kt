@@ -1,6 +1,5 @@
 package com.fishaudio.agent.internal.transport
 
-import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.audio.EchoCancellationMode
 
 // How the SDK gets a transport without knowing which one it is. A session
@@ -8,11 +7,6 @@ import com.fishaudio.agent.audio.EchoCancellationMode
 // plugin builds what one call needs. Everything that knows the technology
 // behind a transport lives in the plugin's own package. Not part of the
 // public API.
-
-/** Where call audio plays. Separate from [Transport] because the session has no part in it. */
-internal fun interface AudioRouter {
-    fun route(route: AudioOutputRoute)
-}
 
 /**
  * How a call captures the microphone, as far as an app has a say. It is fixed
@@ -29,14 +23,11 @@ internal class CaptureOptions(
 )
 
 /**
- * What one call gets from a plugin: its transport, the handle that routes its
- * audio when the plugin does that, and, when the plugin's technology gives
- * access to samples, its audio.
+ * What one call gets from a plugin: its transport and, when the plugin's
+ * technology gives access to samples, its audio.
  */
 internal class CallTransport(
     val transport: Transport,
-    /** `null` when the plugin was asked for no route: the SDK's audio session routes the call. */
-    val router: AudioRouter?,
     /** `null` when the plugin has no access to PCM. Everything built on it then stays quiet, without an error. */
     val audio: CallAudio? = null,
 )
@@ -49,10 +40,8 @@ internal interface TransportPlugin {
     /**
      * A fresh transport for one call, with its microphone set up as [capture] says.
      *
-     * With a [route], the plugin's technology sets up the phone's audio for the
-     * call and has it routed there already. With `null`, the SDK's audio session
-     * does all of that, and the plugin leaves the phone's audio mode, audio focus
-     * and route alone.
+     * The plugin leaves the phone's audio mode, audio focus and the route of
+     * call audio alone: the call's audio session has them.
      */
-    fun createTransport(route: AudioOutputRoute?, capture: CaptureOptions): CallTransport
+    fun createTransport(capture: CaptureOptions): CallTransport
 }

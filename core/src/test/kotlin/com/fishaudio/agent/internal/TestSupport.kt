@@ -9,7 +9,6 @@ import com.fishaudio.agent.internal.session.AgentSession
 import com.fishaudio.agent.internal.session.SessionDependencies
 import com.fishaudio.agent.internal.session.SessionTokenResolver
 import com.fishaudio.agent.internal.audio.session.CallAudioSession
-import com.fishaudio.agent.internal.transport.AudioRouter
 import com.fishaudio.agent.internal.transport.CallAudio
 import com.fishaudio.agent.internal.transport.CallTransport
 import com.fishaudio.agent.internal.transport.CaptureOptions
@@ -215,7 +214,7 @@ internal class FakeCallAudio : CallAudio {
     }
 }
 
-/** An audio session of the SDK's own, faked: what was asked of it, in order. */
+/** A call's audio session, faked: what was asked of it, in order. */
 internal class FakeCallAudioSession : CallAudioSession {
     val asked = ArrayList<String>()
 
@@ -241,9 +240,6 @@ internal class FakeTransportPlugin(override val name: String = "livekit") : Tran
     val transports = ArrayList<FakeTransport>()
     var nextTransport = FakeTransport()
 
-    /** Every route asked of the transport: the one each call started with, then each change. None for a call it was told not to route. */
-    val routes = ArrayList<AudioOutputRoute>()
-
     /** The capture options each call started with, in order. This plugin captures nothing and does nothing with them. */
     val captures = ArrayList<CaptureOptions>()
 
@@ -251,14 +247,13 @@ internal class FakeTransportPlugin(override val name: String = "livekit") : Tran
     val audios = ArrayList<FakeCallAudio>()
     var offersAudio = true
 
-    override fun createTransport(route: AudioOutputRoute?, capture: CaptureOptions): CallTransport {
+    override fun createTransport(capture: CaptureOptions): CallTransport {
         val created = nextTransport
         nextTransport = FakeTransport()
         transports.add(created)
-        if (route != null) routes.add(route)
         captures.add(capture)
         val audio = if (offersAudio) FakeCallAudio().also(audios::add) else null
-        return CallTransport(created, if (route == null) null else AudioRouter { routes.add(it) }, audio)
+        return CallTransport(created, audio)
     }
 }
 
