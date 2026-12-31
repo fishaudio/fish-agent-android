@@ -49,6 +49,10 @@ These rules keep additions from breaking apps too.
 - **No `const val` for a value that changes between releases.** A `const val` is copied into the app when the app is compiled, so `FishAgentSdk.VERSION` is a property.
 - **API that is not settled is marked `@ExperimentalFishAgentApi`**, so an app has to opt in to use it.
 
+## The Kotlin an app needs
+
+An app needs Kotlin 2.1 or newer. What decides that is the Kotlin version the SDK's classes are written for and the standard library its POM names, and both are set in `core/build.gradle.kts`, so that they do not follow the compiler the Android Gradle Plugin brings. `KotlinCompatibilityTest` fails when either changes, and CI builds [`compat/kotlin-2.1-app`](compat/kotlin-2.1-app), an app with Kotlin 2.1.0, against the Maven artifacts, and every week with the newest LiveKit beside them.
+
 ## Inside the SDK
 
 These rules keep the inside free to change.
@@ -59,6 +63,21 @@ These rules keep the inside free to change.
 - **A call's transport is found by name.** A session token names its transport, and `TransportRegistry` maps that name to a plugin. LiveKit is the plugin for `livekit`, and only the registry names it, which a test checks. Another transport is one more plugin and one more entry there.
 
 Comments in the sources that name `packages/…` or `docs/protocol.md` mean files in [fish-agent-sdk](https://github.com/fishaudio/fish-agent-sdk): the TypeScript SDK this one is ported from, and the protocol it follows.
+
+## A newer LiveKit in the app
+
+The SDK is compiled against the LiveKit in `gradle/libs.versions.toml`, and an app can move to a newer 2.x. Nothing compiles the SDK again when it does: the classes of the release run with the newer LiveKit beside them, and a method they call that has another signature there fails when the call reaches it.
+
+- **`LiveKitLinkageTest`** reads the SDK's class files and looks up every LiveKit and WebRTC class, field and method they use in the LiveKit on the test classpath. It also checks that the LiveKit interfaces the SDK implements have no method it lacks. It runs with the other JVM tests.
+- **`-PlivekitRuntimeVersion=…`** gives the tests, on the JVM and on a device, that LiveKit in place of the one the SDK is compiled against. The SDK's classes are compiled as before. A test in each place fails if the tests got another LiveKit than was asked for.
+
+  ```sh
+  ./gradlew :core:testDebugUnitTest -PlivekitRuntimeVersion=2.32.0
+  ```
+
+- **The weekly job [LiveKit latest](.github/workflows/livekit-latest.yml)** runs both with the newest 2.x: the JVM tests, and the device tests on the Android 16 emulator, which make a real LiveKit room. Its summary names the two LiveKit versions and, when it fails, the member or the test. `gh workflow run livekit-latest.yml -f livekit=<version>` runs it with any other LiveKit.
+
+The check cannot see a constant whose value changed or a method that still exists and does something else. The device tests cover what they run, which does not include a call that connects.
 
 ## Releases
 
