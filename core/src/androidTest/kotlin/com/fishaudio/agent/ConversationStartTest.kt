@@ -1,6 +1,7 @@
 package com.fishaudio.agent
 
 import android.Manifest
+import android.media.AudioManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -95,6 +96,29 @@ class ConversationStartTest {
 
         repeat(2) { assertEquals(FishAgentErrorCode.CONNECTION_FAILED, startAndFail(token).code) }
         awaitNoCallService()
+    }
+
+    /**
+     * The start gets as far as the room, so the phone was set up for a call:
+     * by the SDK's audio session on Android 12 and later, by LiveKit before.
+     */
+    @Test
+    fun aFailedStartLeavesThePhonesAudioAsItWas() {
+        val audioManager = targetContext.getSystemService(AudioManager::class.java)
+        val modeBefore = audioManager.mode
+        @Suppress("DEPRECATION")
+        val speakerphoneBefore = audioManager.isSpeakerphoneOn
+        val token = SessionToken.fromJson(
+            """{"transport": "livekit", "session_id": "device-test", "livekit_url": "ws://127.0.0.1:1", "token": "not-a-token"}""",
+        )
+
+        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, startAndFail(token).code)
+
+        awaitCondition("the audio mode from before the call, $modeBefore") { audioManager.mode == modeBefore }
+        @Suppress("DEPRECATION")
+        awaitCondition("the speakerphone switch as before the call, $speakerphoneBefore") {
+            audioManager.isSpeakerphoneOn == speakerphoneBefore
+        }
     }
 
     private fun startAndFail(token: SessionToken): FishAgentException = runBlocking {

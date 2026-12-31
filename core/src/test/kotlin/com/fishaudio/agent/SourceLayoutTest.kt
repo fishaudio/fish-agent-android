@@ -31,6 +31,28 @@ class SourceLayoutTest {
     }
 
     /**
+     * The phone's audio mode, audio focus and the route of call audio are
+     * Android-wide and belong to one owner: the audio session. Android's
+     * `AudioManager` is the only way to any of them, so nothing else names it.
+     */
+    @Test
+    fun `only the audio session reaches for the phone's audio`() {
+        val sources = File("src/main/kotlin")
+        val allowed = File(sources, "com/fishaudio/agent/internal/audio/session")
+        assertTrue("run from the core module, ${allowed.absolutePath} is missing", allowed.isDirectory)
+        val audioManager = Regex("""\bAudioManager\b""")
+        val offending = sources.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" && !it.startsWith(allowed) }
+            .flatMap { file ->
+                file.readLines().mapIndexedNotNull { index, line ->
+                    if (audioManager.containsMatchIn(line)) "${file.relativeTo(sources)}:${index + 1} ${line.trim()}" else null
+                }
+            }
+            .toList()
+        assertEquals(emptyList<String>(), offending)
+    }
+
+    /**
      * The rest of the SDK reaches a transport by the name in a session token,
      * through the registry. Nothing else knows which transports exist, so one
      * can be added or taken out without touching the session or the public API.

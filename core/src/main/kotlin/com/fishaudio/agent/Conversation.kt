@@ -7,6 +7,7 @@ import com.fishaudio.agent.internal.audio.FrameTap
 import com.fishaudio.agent.internal.audio.MeasuredLevel
 import com.fishaudio.agent.internal.audio.agentLevels
 import com.fishaudio.agent.internal.audio.microphoneLevels
+import com.fishaudio.agent.internal.audio.session.CallAudioSession
 import com.fishaudio.agent.internal.platform.AndroidEnvironment
 import com.fishaudio.agent.internal.platform.CallSlot
 import com.fishaudio.agent.internal.platform.ConversationEnvironment
@@ -246,8 +247,13 @@ public class Conversation internal constructor(
     private var session: AgentSession? = null
     private var latestCall: Call? = null
 
-    /** The call that holds the audio route, the call's audio and the call service. */
+    /** The call that holds the audio session, the audio route, the call's audio and the call service. */
     private var platformOwner: Call? = null
+
+    /** The SDK's own audio session of that call. `null` where the call's transport sets up the phone's audio. */
+    private var audioSession: CallAudioSession? = null
+
+    /** Whoever routes that call's audio: its audio session, or its transport. */
     private var router: AudioRouter? = null
     private var serviceRunning = false
     private var closed = false
@@ -359,13 +365,18 @@ public class Conversation internal constructor(
                 SessionDependencies(
                     // Created only once a session token is in hand: a failed session request costs no room.
                     createTransport = { token ->
+                        val ownAudioSession = environment.audioSession()
                         val created = environment.transportRegistry.plugin(token.transport).createTransport(
-                            _audioOutput.value,
-                            CaptureOptions(options.echoCancellation, options.mutedSpeechDetection),
+                            // With an audio session of the SDK's own, the transport leaves the phone's audio alone.
+                            route = if (ownAudioSession == null) _audioOutput.value else null,
+                            capture = CaptureOptions(options.echoCancellation, options.mutedSpeechDetection),
                         )
-                        // A call hung up on by now shows nothing of its audio.
+                        // A call hung up on by now shows nothing of its audio, and does not set the phone up for one.
                         if (call.phase == CallPhase.STARTING) {
-                            router = created.router
+                            // Before the transport connects, so that the phone is set up for a call when the agent's audio arrives.
+                            ownAudioSession?.start(_audioOutput.value)
+                            audioSession = ownAudioSession
+                            router = ownAudioSession ?: created.router
                             // Before the agent's first sound, so the call never plays at another volume.
                             created.audio?.setAgentVolume(_outputVolume.value)
                             if (options.mutedSpeechDetection) {
@@ -527,6 +538,8 @@ public class Conversation internal constructor(
         if (platformOwner === call) {
             platformOwner = null
             router = null
+            audioSession?.end()
+            audioSession = null
             if (serviceRunning) {
                 serviceRunning = false
                 environment.stopCallService()

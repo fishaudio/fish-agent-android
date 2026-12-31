@@ -19,12 +19,12 @@ internal class LiveKitTransportPlugin(
 
     override val name: String get() = NAME
 
-    override fun createTransport(route: AudioOutputRoute, capture: CaptureOptions): CallTransport {
+    override fun createTransport(route: AudioOutputRoute?, capture: CaptureOptions): CallTransport {
         val setup = AudioDeviceSetup.of(capture)
-        val room = LiveKitRoomAdapter(context, scope, setup)
-        room.route(route)
+        val room = LiveKitRoomAdapter(context, scope, setup, handlesPhoneAudio = route != null)
+        if (route != null) room.route(route)
         val transport = LiveKitTransport(room, scope, now, muteBySilence = setup.captureProcessor)
-        return CallTransport(transport, router = room, audio = room)
+        return CallTransport(transport, router = room.takeIf { route != null }, audio = room)
     }
 
     companion object {
