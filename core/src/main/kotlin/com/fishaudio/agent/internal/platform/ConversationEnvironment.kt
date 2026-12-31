@@ -6,6 +6,8 @@ import com.fishaudio.agent.CallNotification
 import com.fishaudio.agent.FishAgentPermissions
 import com.fishaudio.agent.FishAgentSdk
 import com.fishaudio.agent.FishCallService
+import com.fishaudio.agent.internal.audio.session.AndroidAudioSession
+import com.fishaudio.agent.internal.audio.session.CallAudioSession
 import com.fishaudio.agent.internal.session.SessionTokenResolver
 import com.fishaudio.agent.internal.transport.TransportRegistry
 import com.fishaudio.agent.internal.util.UrlConnectionHttpClient
@@ -35,6 +37,9 @@ internal interface ConversationEnvironment {
     val transportRegistry: TransportRegistry
     fun hasMicrophonePermission(): Boolean
 
+    /** A fresh audio session for one call. */
+    fun audioSession(): CallAudioSession
+
     /** Returns false when the service could not be started; the call goes on without it. */
     fun startCallService(notification: CallNotification): Boolean
     fun stopCallService()
@@ -61,6 +66,8 @@ internal class AndroidEnvironment(context: Context) : ConversationEnvironment {
     )
 
     override fun hasMicrophonePermission(): Boolean = FishAgentPermissions.hasMicrophonePermission(context)
+
+    override fun audioSession(): CallAudioSession = AndroidAudioSession(context)
 
     override fun startCallService(notification: CallNotification): Boolean = FishCallService.start(context, notification)
 

@@ -35,7 +35,7 @@ public class FishAgentErrorCode private constructor(public val value: String) : 
         /** The microphone permission is not granted. */
         @JvmField public val MIC_PERMISSION_DENIED: FishAgentErrorCode = FishAgentErrorCode("mic_permission_denied")
 
-        /** A requested audio device could not be activated. Not raised by this SDK today. */
+        /** A route asked for during a call is not one the call can play on right now. See [Conversation.setAudioOutput]. */
         @JvmField public val DEVICE_CHANGE_FAILED: FishAgentErrorCode = FishAgentErrorCode("device_change_failed")
 
         /** The realtime connection could not be set up, or a message could not be sent. */

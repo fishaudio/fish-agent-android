@@ -3,9 +3,11 @@ package com.fishaudio.agent
 import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.audio.EchoCancellationMode
 import com.fishaudio.agent.internal.FakeCallAudio
+import com.fishaudio.agent.internal.FakeCallAudioSession
 import com.fishaudio.agent.internal.FakeHttp
 import com.fishaudio.agent.internal.FakeTransport
 import com.fishaudio.agent.internal.FakeTransportPlugin
+import com.fishaudio.agent.internal.audio.session.CallAudioSession
 import com.fishaudio.agent.internal.platform.CallSlot
 import com.fishaudio.agent.internal.platform.ConversationEnvironment
 import com.fishaudio.agent.internal.resolver
@@ -69,7 +71,6 @@ internal class FakeEnvironment(
     /** One per call, in order. Set [nextTransport] to prepare the next call's transport before it starts. */
     val transports: List<FakeTransport> get() = plugin.transports
     var nextTransport: FakeTransport by plugin::nextTransport
-    val routes: List<AudioOutputRoute> get() = plugin.routes
     val captures: List<CaptureOptions> get() = plugin.captures
 
     /** The audio of each call, in order. Empty when [offersAudio] is off. */
@@ -78,6 +79,11 @@ internal class FakeEnvironment(
     val audio: FakeCallAudio get() = audios.last()
 
     val transport: FakeTransport get() = transports.last()
+
+    /** One per call that set the phone up, in order. */
+    val audioSessions = ArrayList<FakeCallAudioSession>()
+
+    override fun audioSession(): CallAudioSession = FakeCallAudioSession().also(audioSessions::add)
 
     override fun hasMicrophonePermission(): Boolean = microphoneGranted
 
@@ -772,7 +778,7 @@ class ConversationTest {
         assertEquals("sess-7", conversation.startSession(SessionAuth.Token(token)))
         assertEquals(ConversationStatus.CONNECTED, conversation.status.value)
         assertEquals(1, environment.transports.size)
-        assertEquals(listOf(AudioOutputRoute.AUTO), environment.routes)
+        assertEquals(listOf("start auto"), environment.audioSessions.single().asked)
         val transport = environment.transport
         assertTrue("the microphone is on from the start", transport.connectOptions!!.microphone)
 
@@ -791,7 +797,7 @@ class ConversationTest {
 
         conversation.setAudioOutput(AudioOutputRoute.SPEAKER)
         runCurrent()
-        assertEquals(listOf(AudioOutputRoute.AUTO, AudioOutputRoute.SPEAKER), environment.routes)
+        assertEquals(listOf("start auto", "route speaker"), environment.audioSessions.single().asked)
 
         conversation.endSession()
         assertEquals(ConversationStatus.ENDED, conversation.status.value)
@@ -897,20 +903,602 @@ class ConversationTest {
         conversation.setAudioOutput(AudioOutputRoute.EARPIECE)
         runCurrent()
         assertEquals(AudioOutputRoute.EARPIECE, conversation.audioOutput.value)
-        assertEquals("nothing to route before a call", emptyList<AudioOutputRoute>(), environment.routes)
+        assertEquals("nothing to route before a call", emptyList<FakeCallAudioSession>(), environment.audioSessions)
 
         conversation.startSession(auth)
-        assertEquals(listOf(AudioOutputRoute.EARPIECE), environment.routes)
+        assertEquals(listOf("start earpiece"), environment.audioSessions.single().asked)
         conversation.setAudioOutput(AudioOutputRoute.AUTO)
         runCurrent()
-        assertEquals(listOf(AudioOutputRoute.EARPIECE, AudioOutputRoute.AUTO), environment.routes)
+        assertEquals(listOf("start earpiece", "route auto"), environment.audioSessions.single().asked)
 
         conversation.endSession()
         conversation.setAudioOutput(AudioOutputRoute.SPEAKER)
         runCurrent()
-        assertEquals("the ended call's audio is not touched", 2, environment.routes.size)
+        assertEquals("the ended call's audio is not touched", listOf("start earpiece", "route auto", "end"), environment.audioSessions[0].asked)
         conversation.startSession(auth)
-        assertEquals(AudioOutputRoute.SPEAKER, environment.routes.last())
+        assertEquals(listOf("start speaker"), environment.audioSessions[1].asked)
+    }
+
+    // ---- the call's audio session ----
+
+    @Test
+    fun `the audio session sets the phone up for the call and puts it back`() = runTest {
+        val (conversation, environment) = conversation(options = ConversationOptions { audioOutput = AudioOutputRoute.SPEAKER })
+
+        conversation.startSession(auth)
+        val audioSession = environment.audioSessions.single()
+        assertEquals(listOf("start speaker"), audioSession.asked)
+
+        conversation.setAudioOutput(AudioOutputRoute.EARPIECE)
+        runCurrent()
+        assertEquals(AudioOutputRoute.EARPIECE, conversation.audioOutput.value)
+        assertEquals(listOf("start speaker", "route earpiece"), audioSession.asked)
+
+        conversation.endSession()
+        assertEquals(listOf("start speaker", "route earpiece", "end"), audioSession.asked)
+
+        conversation.setAudioOutput(AudioOutputRoute.AUTO)
+        runCurrent()
+        assertEquals("the ended call's audio session is not touched", 3, audioSession.asked.size)
+    }
+
+    // ---- the active route and the routes that can be chosen ----
+
+    private val speaker = AudioOutputRoute.SPEAKER
+    private val earpiece = AudioOutputRoute.EARPIECE
+    private val bluetooth = AudioOutputRoute.BLUETOOTH
+
+    /** A call whose audio session has told its routes: a phone on its loudspeaker. */
+    private suspend fun TestScope.callOnTheLoudspeaker(
+        options: ConversationOptions = ConversationOptions(),
+    ): Triple<Conversation, FakeEnvironment, ArrayList<ConversationEvent>> {
+        val (conversation, environment) = conversation(options = options)
+        val seen = ArrayList<ConversationEvent>()
+        backgroundScope.launch { conversation.events.collect { seen.add(it) } }
+        runCurrent()
+        conversation.startSession(auth)
+        environment.audioSessions.single().report(speaker, speaker, earpiece)
+        runCurrent()
+        return Triple(conversation, environment, seen)
+    }
+
+    @Test
+    fun `without a call there is no active route and none to choose`() = runTest {
+        val (conversation, _) = conversation()
+
+        assertNull(conversation.activeAudioOutput.value)
+        assertEquals(emptySet<AudioOutputRoute>(), conversation.availableAudioOutputs.value)
+    }
+
+    @Test
+    fun `a call shows where it plays and what can be chosen`() = runTest {
+        val (conversation, _, seen) = callOnTheLoudspeaker()
+
+        assertEquals(speaker, conversation.activeAudioOutput.value)
+        assertEquals(setOf(speaker, earpiece), conversation.availableAudioOutputs.value)
+        assertEquals("the requested route is still the requested one", AudioOutputRoute.AUTO, conversation.audioOutput.value)
+        assertEquals(
+            listOf(ConversationEvent.AudioOutputChange(speaker, setOf(speaker, earpiece))),
+            seen.filterIsInstance<ConversationEvent.AudioOutputChange>(),
+        )
+    }
+
+    @Test
+    fun `a headset connected or removed during a call changes both and is one event`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        environment.audioSessions.single().report(bluetooth, bluetooth, speaker, earpiece)
+        runCurrent()
+
+        assertEquals(bluetooth, conversation.activeAudioOutput.value)
+        assertEquals(listOf(bluetooth, speaker, earpiece), conversation.availableAudioOutputs.value.toList())
+        assertEquals(listOf<ConversationEvent>(ConversationEvent.AudioOutputChange(bluetooth, setOf(bluetooth, speaker, earpiece))), seen)
+
+        seen.clear()
+        environment.audioSessions.single().report(speaker, speaker, earpiece)
+        runCurrent()
+
+        assertEquals(speaker, conversation.activeAudioOutput.value)
+        assertEquals(listOf<ConversationEvent>(ConversationEvent.AudioOutputChange(speaker, setOf(speaker, earpiece))), seen)
+    }
+
+    @Test
+    fun `routes told again without a change are no event`() = runTest {
+        val (_, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        environment.audioSessions.single().report(speaker, speaker, earpiece)
+        runCurrent()
+
+        assertEquals(emptyList<ConversationEvent>(), seen)
+    }
+
+    @Test
+    fun `a route that cannot be chosen during a call is refused and nothing changes`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        conversation.setAudioOutput(bluetooth)
+        runCurrent()
+
+        assertEquals(AudioOutputRoute.AUTO, conversation.audioOutput.value)
+        assertEquals(speaker, conversation.activeAudioOutput.value)
+        assertEquals("the audio session is not asked", listOf("start auto"), environment.audioSessions.single().asked)
+        val error = (seen.single() as ConversationEvent.Error).error
+        assertEquals(FishAgentErrorCode.DEVICE_CHANGE_FAILED, error.code)
+        assertEquals("The call cannot play on bluetooth right now. It can play on: speaker, earpiece", error.message)
+    }
+
+    @Test
+    fun `a route that can be chosen is taken, and AUTO always is`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        conversation.setAudioOutput(earpiece)
+        conversation.setAudioOutput(AudioOutputRoute.AUTO)
+        runCurrent()
+
+        assertEquals(AudioOutputRoute.AUTO, conversation.audioOutput.value)
+        assertEquals(listOf("start auto", "route earpiece", "route auto"), environment.audioSessions.single().asked)
+        assertEquals(emptyList<ConversationEvent>(), seen)
+    }
+
+    @Test
+    fun `before a call any route is taken, and the call starts with it`() = runTest {
+        val (conversation, environment) = conversation()
+        val seen = ArrayList<ConversationEvent>()
+        backgroundScope.launch { conversation.events.collect { seen.add(it) } }
+        runCurrent()
+
+        conversation.setAudioOutput(bluetooth)
+        runCurrent()
+        assertEquals(bluetooth, conversation.audioOutput.value)
+        assertEquals(emptyList<ConversationEvent>(), seen)
+
+        conversation.startSession(auth)
+        assertEquals(listOf("start bluetooth"), environment.audioSessions.single().asked)
+        // No headset yet: the call plays where it can, and the request stays.
+        environment.audioSessions.single().report(speaker, speaker, earpiece)
+        runCurrent()
+        assertEquals(bluetooth, conversation.audioOutput.value)
+        assertEquals(speaker, conversation.activeAudioOutput.value)
+        assertTrue(seen.none { it is ConversationEvent.Error })
+    }
+
+    @Test
+    fun `a call that ends has no active route anymore, told before the end`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        conversation.endSession()
+        runCurrent()
+
+        assertNull(conversation.activeAudioOutput.value)
+        assertEquals(emptySet<AudioOutputRoute>(), conversation.availableAudioOutputs.value)
+        assertEquals(
+            listOf(
+                ConversationEvent.AudioOutputChange(null, emptySet()),
+                ConversationEvent.StatusChange(ConversationStatus.ENDED),
+                ConversationEvent.Disconnect(EndReason.USER_HANGUP),
+            ),
+            seen,
+        )
+
+        // What the audio session still tells while the phone is put back is not the conversation's anymore.
+        seen.clear()
+        environment.audioSessions.single().report(bluetooth, bluetooth, speaker)
+        runCurrent()
+        assertNull(conversation.activeAudioOutput.value)
+        assertEquals(emptyList<ConversationEvent>(), seen)
+    }
+
+    @Test
+    fun `a call ended by the other side has no active route anymore either`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        seen.clear()
+
+        environment.transport.state(TransportConnectionState.DISCONNECTED, DisconnectReasons.ROOM_DELETED)
+        runCurrent()
+
+        assertNull(conversation.activeAudioOutput.value)
+        assertEquals(ConversationEvent.AudioOutputChange(null, emptySet()), seen.first())
+        assertTrue("the end is the last thing the call emits", seen.last() is ConversationEvent.Disconnect)
+    }
+
+    @Test
+    fun `the next call starts without the routes of the one before`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        conversation.endSession()
+
+        conversation.startSession(auth)
+
+        assertNull("until its audio session has told them", conversation.activeAudioOutput.value)
+        environment.audioSessions[1].report(earpiece, speaker, earpiece)
+        runCurrent()
+        assertEquals(earpiece, conversation.activeAudioOutput.value)
+    }
+
+    // ---- hold ----
+
+    private fun FakeEnvironment.interrupts(): Int = transport.sent.count { it.string("type") == "user.interrupt" }
+
+    @Test
+    fun `a call is held while another app has the audio for a while`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        assertFalse(conversation.onHold.value)
+        seen.clear()
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        assertTrue(conversation.onHold.value)
+        assertEquals(listOf<ConversationEvent>(ConversationEvent.HoldChange(true)), seen)
+        assertFalse("the microphone is muted for the agent", environment.transport.micEnabled)
+        assertEquals("the agent is silent", 0f, environment.audio.agentVolumes.last())
+        assertEquals("what the agent was saying is interrupted, once", 1, environment.interrupts())
+        assertFalse("the app's own mute is not touched", conversation.micMuted.value)
+        assertEquals("nor its volume", 1f, conversation.outputVolume.value)
+    }
+
+    @Test
+    fun `a held call resumes by itself when the audio is back`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        conversation.setOutputVolume(0.4f)
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        seen.clear()
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+
+        assertFalse(conversation.onHold.value)
+        assertEquals(listOf<ConversationEvent>(ConversationEvent.HoldChange(false)), seen)
+        assertTrue(environment.transport.micEnabled)
+        assertEquals("the agent plays as loud as the app had set it", 0.4f, environment.audio.agentVolumes.last())
+        assertEquals("nothing more is interrupted", 1, environment.interrupts())
+    }
+
+    @Test
+    fun `a call the app has muted stays muted after a hold`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        conversation.setMicMuted(true)
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        assertTrue(conversation.micMuted.value)
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+
+        assertTrue(conversation.micMuted.value)
+        assertFalse(environment.transport.micEnabled)
+    }
+
+    @Test
+    fun `a mute or unmute during a hold is the app's choice for when the call resumes`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        conversation.setMicMuted(true)
+        assertTrue(conversation.micMuted.value)
+        conversation.setMicMuted(false)
+        assertFalse(conversation.micMuted.value)
+        assertFalse("still muted for the agent: the call is held", environment.transport.micEnabled)
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        assertTrue(environment.transport.micEnabled)
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        conversation.setMicMuted(true)
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        assertFalse("muted during the hold, muted after it", environment.transport.micEnabled)
+    }
+
+    @Test
+    fun `a mute that is on its way when the call resumes is not undone by the resume`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        environment.transport.micGate = CompletableDeferred()
+
+        val muting = launch { conversation.setMicMuted(true) }
+        runCurrent()
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        environment.transport.micGate!!.complete(Unit)
+        muting.join()
+        runCurrent()
+
+        assertTrue(conversation.micMuted.value)
+        assertFalse(conversation.onHold.value)
+        assertFalse("the agent does not hear a microphone the app shows as muted", environment.transport.micEnabled)
+    }
+
+    @Test
+    fun `a volume set during a hold applies when the call resumes`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        conversation.setOutputVolume(0.7f)
+        runCurrent()
+        assertEquals(0.7f, conversation.outputVolume.value)
+        assertEquals("the agent stays silent while the call is held", 0f, environment.audio.agentVolumes.last())
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        assertEquals(0.7f, environment.audio.agentVolumes.last())
+    }
+
+    @Test
+    fun `with the option off a call takes no notice of other apps' audio`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker(ConversationOptions { holdOnAudioFocusLoss = false })
+        seen.clear()
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        assertFalse(conversation.onHold.value)
+        assertEquals(emptyList<ConversationEvent>(), seen)
+        assertTrue(environment.transport.micEnabled)
+        assertEquals(listOf(1f), environment.audio.agentVolumes)
+        assertEquals(0, environment.interrupts())
+    }
+
+    @Test
+    fun `a call that starts while another app has the audio starts held, and resumes when it gets the audio`() = runTest {
+        val (conversation, environment) = conversation()
+        val seen = ArrayList<ConversationEvent>()
+        backgroundScope.launch { conversation.events.collect { seen.add(it) } }
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async { conversation.startSession(auth) }
+        runCurrent()
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        assertTrue(conversation.onHold.value)
+        assertTrue(ConversationEvent.HoldChange(true) in seen)
+        assertEquals("nothing to interrupt before the call has connected", 0, environment.interrupts())
+
+        environment.transport.connectGate!!.complete(Unit)
+        start.await()
+        assertEquals(ConversationStatus.CONNECTED, conversation.status.value)
+        assertTrue("held through the start", conversation.onHold.value)
+        assertFalse(environment.transport.micEnabled)
+        assertEquals(0f, environment.audio.agentVolumes.last())
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        assertFalse(conversation.onHold.value)
+        assertTrue(environment.transport.micEnabled)
+        assertEquals(1f, environment.audio.agentVolumes.last())
+    }
+
+    @Test
+    fun `a call that starts held interrupts the agent when it begins to speak, once`() = runTest {
+        val (conversation, environment) = conversation()
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async { conversation.startSession(auth) }
+        runCurrent()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        environment.transport.connectGate!!.complete(Unit)
+        start.await()
+        agentReady(environment.transport)
+        assertEquals("the agent says nothing yet", 0, environment.interrupts())
+
+        // Its greeting, into a call nobody hears.
+        environment.transport.transcription("greeting", MessageRole.AGENT, "Hello", isFinal = false)
+        runCurrent()
+        assertEquals(1, environment.interrupts())
+
+        environment.transport.transcription("greeting", MessageRole.AGENT, "Hello, how", isFinal = false)
+        environment.transport.transcription("greeting", MessageRole.AGENT, "Hello, how", isFinal = true)
+        environment.transport.transcription("again", MessageRole.AGENT, "Are you there?", isFinal = false)
+        runCurrent()
+        assertEquals("a hold interrupts the agent once", 1, environment.interrupts())
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        environment.transport.transcription("answer", MessageRole.AGENT, "Yes", isFinal = false)
+        runCurrent()
+        assertEquals("and nothing after the hold", 1, environment.interrupts())
+    }
+
+    @Test
+    fun `a call that is held when it is live interrupts the agent at once, and not again when it speaks`() = runTest {
+        val (_, environment) = callOnTheLoudspeaker()
+        agentReady(environment.transport)
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        assertEquals(1, environment.interrupts())
+
+        environment.transport.transcription("late", MessageRole.AGENT, "One more thing", isFinal = false)
+        runCurrent()
+
+        assertEquals(1, environment.interrupts())
+    }
+
+    @Test
+    fun `a call that ends while it is held is not held anymore, told before the end`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        seen.clear()
+
+        conversation.endSession()
+        runCurrent()
+
+        assertFalse(conversation.onHold.value)
+        assertEquals(
+            listOf(
+                ConversationEvent.HoldChange(false),
+                ConversationEvent.AudioOutputChange(null, emptySet()),
+                ConversationEvent.StatusChange(ConversationStatus.ENDED),
+                ConversationEvent.Disconnect(EndReason.USER_HANGUP),
+            ),
+            seen,
+        )
+
+        // What its audio session still tells while the phone is put back is not the conversation's anymore.
+        seen.clear()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        assertFalse(conversation.onHold.value)
+        assertEquals(emptyList<ConversationEvent>(), seen)
+    }
+
+    @Test
+    fun `the next call does not start held because the one before ended held`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        conversation.endSession()
+
+        conversation.startSession(auth)
+
+        assertFalse(conversation.onHold.value)
+        assertTrue(environment.transport.micEnabled)
+        assertEquals(listOf(1f), environment.audio.agentVolumes)
+    }
+
+    @Test
+    fun `speech into the microphone of a held call is not reported as muted speech`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker(ConversationOptions { mutedSpeechDetection = true })
+        conversation.setMicMuted(true)
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        seen.clear()
+
+        environment.audio.reportsMutedSpeech(0.5f)
+        runCurrent()
+        assertEquals(emptyList<ConversationEvent>(), seen)
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        environment.audio.reportsMutedSpeech(0.5f)
+        runCurrent()
+        assertTrue("after the hold it is, for a microphone the app has muted", ConversationEvent.MutedSpeech(0.5f) in seen)
+    }
+
+    @Test
+    fun `the microphone's frames stop for a hold and come back after it`() = runTest {
+        val (conversation, environment, _) = callOnTheLoudspeaker()
+        conversation.setMicrophoneAudioFrameListener { }
+        runCurrent()
+        assertEquals(1, environment.audio.microphoneListeners.size)
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        assertEquals(0, environment.audio.microphoneListeners.size)
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        assertEquals(1, environment.audio.microphoneListeners.size)
+    }
+
+    @Test
+    fun `a hold whose mute the transport fails is reported, and the call is held all the same`() = runTest {
+        val (conversation, environment, seen) = callOnTheLoudspeaker()
+        environment.transport.micError = IOException("the track is gone")
+        seen.clear()
+
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+
+        assertTrue(conversation.onHold.value)
+        assertEquals(0f, environment.audio.agentVolumes.last())
+        val error = seen.filterIsInstance<ConversationEvent.Error>().single().error
+        assertEquals(FishAgentErrorCode.CONNECTION_FAILED, error.code)
+    }
+
+    @Test
+    fun `each call gets an audio session of its own, after the one before has put the phone back`() = runTest {
+        val (conversation, environment) = conversation()
+        conversation.startSession(auth)
+        val first = environment.transport
+        first.disconnectGate = CompletableDeferred()
+        launch { conversation.endSession() }
+        runCurrent()
+        assertEquals("held until the room is left", listOf("start auto"), environment.audioSessions.single().asked)
+
+        val next = async { conversation.startSession(auth) }
+        runCurrent()
+        assertEquals("the next call waits for the room to be left", 1, environment.audioSessions.size)
+
+        first.disconnectGate!!.complete(Unit)
+        next.await()
+        assertEquals(listOf("start auto", "end"), environment.audioSessions[0].asked)
+        assertEquals(listOf("start auto"), environment.audioSessions[1].asked)
+    }
+
+    @Test
+    fun `a call ended by the other side puts the phone back too`() = runTest {
+        val (conversation, environment) = conversation()
+        conversation.startSession(auth)
+
+        environment.transport.state(TransportConnectionState.DISCONNECTED, DisconnectReasons.ROOM_DELETED)
+        runCurrent()
+
+        assertEquals(ConversationStatus.ENDED, conversation.status.value)
+        assertEquals(listOf("start auto", "end"), environment.audioSessions.single().asked)
+    }
+
+    @Test
+    fun `a start that fails to connect puts the phone back`() = runTest {
+        val (conversation, environment) = conversation()
+        environment.nextTransport.connectError = IOException("ice failed")
+
+        assertTrue(failure { conversation.startSession(auth) } is FishAgentException)
+
+        assertEquals(listOf("start auto", "end"), environment.audioSessions.single().asked)
+    }
+
+    @Test
+    fun `a start that fails before it has a session token never touches the phone's audio`() = runTest {
+        val environment = FakeEnvironment(this, FakeHttp(status = 402, body = """{"message":"Out of credit"}"""))
+        val (conversation, _) = conversation(environment)
+
+        assertTrue(failure { conversation.startSession(SessionAuth.AgentId("agent-1")) } is FishAgentException)
+
+        assertEquals(emptyList<FakeCallAudioSession>(), environment.audioSessions)
+    }
+
+    @Test
+    fun `hanging up while the call connects puts the phone back once`() = runTest {
+        val (conversation, environment) = conversation()
+        environment.nextTransport.connectGate = CompletableDeferred()
+        val start = async(SupervisorJob()) { conversation.startSession(auth) }
+        runCurrent()
+        assertEquals(listOf("start auto"), environment.audioSessions.single().asked)
+
+        conversation.endSession()
+        runCurrent()
+
+        assertTrue(failure { start.await() } is ConversationStartCancelledException)
+        assertEquals(listOf("start auto", "end"), environment.audioSessions.single().asked)
+    }
+
+    @Test
+    fun `a call hung up before its session token arrives never sets the phone up`() = runTest {
+        val http = FakeHttp().apply { gate = CompletableDeferred() }
+        val environment = FakeEnvironment(this, http)
+        val (conversation, _) = conversation(environment)
+        val start = async(SupervisorJob()) { conversation.startSession(SessionAuth.AgentId("agent-1")) }
+        runCurrent()
+
+        launch { conversation.endSession() }
+        runCurrent()
+        http.gate!!.complete(Unit)
+        runCurrent()
+
+        assertTrue(failure { start.await() } is ConversationStartCancelledException)
+        assertEquals("no audio session was started", emptyList<FakeCallAudioSession>(), environment.audioSessions)
     }
 
     @Test

@@ -35,6 +35,32 @@ class ConversationInputLevelTest {
     }
 
     @Test
+    fun `the microphone of a held call reads 0 and is not listened to`() = runTest {
+        val (conversation, environment) = conversation()
+        meterTheMicrophone(conversation)
+        conversation.startSession(auth)
+        runCurrent()
+        environment.audio.userSpeaks(amplitude = 1.0)
+        runCurrent()
+        assertEquals(0.7071f, conversation.inputLevel.value, 0.001f)
+
+        // Another app has the audio for a while: the agent does not hear the user.
+        environment.audioSessions.single().waitForFocus()
+        runCurrent()
+        assertEquals("at once, not after a silence", 0f, conversation.inputLevel.value)
+        assertEquals(0, environment.audio.microphoneListeners.size)
+        environment.audio.userSpeaks(amplitude = 1.0)
+        runCurrent()
+        assertEquals(0f, conversation.inputLevel.value)
+
+        environment.audioSessions.single().stopWaitingForFocus()
+        runCurrent()
+        environment.audio.userSpeaks(amplitude = 0.5)
+        runCurrent()
+        assertEquals(0.3536f, conversation.inputLevel.value, 0.001f)
+    }
+
+    @Test
     fun `a muted microphone reads 0 and is not listened to`() = runTest {
         val (conversation, environment) = conversation()
         meterTheMicrophone(conversation)

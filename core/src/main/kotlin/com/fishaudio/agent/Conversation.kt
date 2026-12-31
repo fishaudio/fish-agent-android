@@ -7,12 +7,14 @@ import com.fishaudio.agent.internal.audio.FrameTap
 import com.fishaudio.agent.internal.audio.MeasuredLevel
 import com.fishaudio.agent.internal.audio.agentLevels
 import com.fishaudio.agent.internal.audio.microphoneLevels
+import com.fishaudio.agent.internal.audio.session.AudioRoutes
+import com.fishaudio.agent.internal.audio.session.AudioSessionListener
+import com.fishaudio.agent.internal.audio.session.CallAudioSession
 import com.fishaudio.agent.internal.platform.AndroidEnvironment
 import com.fishaudio.agent.internal.platform.CallSlot
 import com.fishaudio.agent.internal.platform.ConversationEnvironment
 import com.fishaudio.agent.internal.session.AgentSession
 import com.fishaudio.agent.internal.session.SessionDependencies
-import com.fishaudio.agent.internal.transport.AudioRouter
 import com.fishaudio.agent.internal.transport.CallAudio
 import com.fishaudio.agent.internal.transport.CaptureOptions
 import kotlin.coroutines.ContinuationInterceptor
@@ -35,6 +37,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -81,6 +85,9 @@ public class Conversation internal constructor(
     private val _mode = MutableStateFlow(AgentMode.LISTENING)
     private val _micMuted = MutableStateFlow(false)
     private val _audioOutput = MutableStateFlow(options.audioOutput)
+    private val _activeAudioOutput = MutableStateFlow<AudioOutputRoute?>(null)
+    private val _availableAudioOutputs = MutableStateFlow<Set<AudioOutputRoute>>(emptySet())
+    private val _onHold = MutableStateFlow(false)
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     private val _endReason = MutableStateFlow<EndReason?>(null)
 
@@ -105,8 +112,47 @@ public class Conversation internal constructor(
      */
     public val micMuted: StateFlow<Boolean> = _micMuted.asStateFlow()
 
-    /** The route that was asked for. It is not the device audio is playing on right now. */
+    /** The route that was asked for. Where the agent's voice plays right now is [activeAudioOutput]. */
     public val audioOutput: StateFlow<AudioOutputRoute> = _audioOutput.asStateFlow()
+
+    /**
+     * Where the agent's voice plays in the current call: `SPEAKER`,
+     * `EARPIECE`, `WIRED_HEADSET` or `BLUETOOTH`, never `AUTO`. `null` when
+     * there is no call, and for the first moment of one.
+     *
+     * It is the route the call's audio was last sent to. It differs from
+     * [audioOutput] when that is `AUTO`, and when the route that was asked
+     * for is not there: a call always plays somewhere.
+     */
+    public val activeAudioOutput: StateFlow<AudioOutputRoute?> = _activeAudioOutput.asStateFlow()
+
+    /**
+     * The routes the current call can play on, for a picker: what
+     * [setAudioOutput] takes right now, besides `AUTO`. They come in the
+     * order `AUTO` prefers them. A headset is in it while it is connected,
+     * `EARPIECE` on a phone that has one and no wired headset plugged in.
+     * Empty when there is no call.
+     */
+    public val availableAudioOutputs: StateFlow<Set<AudioOutputRoute>> = _availableAudioOutputs.asStateFlow()
+
+    /**
+     * Whether the current call is on hold. A call is held while another app
+     * has the audio for a while and Android has promised to give it back: an
+     * incoming phone call, for one. Its microphone is then muted and the
+     * agent is silent, what the agent was saying is interrupted, and the
+     * connection is kept. The call resumes by itself when the audio comes
+     * back; there is nothing to call to start or end a hold.
+     *
+     * [micMuted] and [outputVolume] do not change with a hold: they stay the
+     * app's own choices, and apply again when the call resumes.
+     *
+     * The SDK sends nothing to the agent during a hold, so an agent that
+     * hangs up after a time of silence does so on a held call too.
+     *
+     * `false` when there is no call, and always with
+     * [ConversationOptions.holdOnAudioFocusLoss] off.
+     */
+    public val onHold: StateFlow<Boolean> = _onHold.asStateFlow()
 
     /**
      * The chat log of the current call, streaming entries included (see
@@ -159,13 +205,13 @@ public class Conversation internal constructor(
      * suppression and gain control. Where the phone's echo canceller is not
      * in use, the agent's voice coming out of the loudspeaker shows in it.
      *
-     * It is 0 while the microphone is muted, when there is no call and when
-     * nobody collects it.
+     * It is 0 while the microphone is muted, while the call is on hold, when
+     * there is no call and when nobody collects it.
      */
     public val inputLevel: StateFlow<Float> = MeasuredLevel(
         scope,
-        // A muted microphone is not listened to at all.
-        combine(callAudio, _micMuted) { audio, muted -> audio.takeUnless { muted } },
+        // A muted microphone is not listened to at all, nor is that of a held call: the agent hears neither.
+        combine(callAudio, _micMuted, _onHold) { audio, muted, held -> audio.takeUnless { muted || held } },
     ) { it.microphoneLevels() }.flow
 
     /**
@@ -210,6 +256,23 @@ public class Conversation internal constructor(
     ) {
         var phase = CallPhase.STARTING
 
+        /** Whether the call is on hold. Its microphone is muted for the session then, whatever [micMuted] says. */
+        var held = false
+
+        /**
+         * Whether the hold the call is on still has its interrupt to send. A
+         * hold interrupts the agent as it begins, which a call that is not
+         * live yet cannot do.
+         */
+        var interruptOwed = false
+
+        /**
+         * Taken to tell the session about the microphone. Two things decide
+         * it, the app's mute and a hold, and each is told with the other as
+         * it is at that moment, one change after the other.
+         */
+        val microphone = Mutex()
+
         /**
          * The session ID, or why there is none. Exists before anything about
          * the start is shown, and is completed by the start itself, however it ends.
@@ -246,9 +309,11 @@ public class Conversation internal constructor(
     private var session: AgentSession? = null
     private var latestCall: Call? = null
 
-    /** The call that holds the audio route, the call's audio and the call service. */
+    /** The call that holds the audio session, the audio route, the call's audio and the call service. */
     private var platformOwner: Call? = null
-    private var router: AudioRouter? = null
+
+    /** That call's audio session, from when the phone is set up for the call until it is put back. */
+    private var audioSession: CallAudioSession? = null
     private var serviceRunning = false
     private var closed = false
     private val tools = LinkedHashMap(defaults.clientTools)
@@ -360,12 +425,12 @@ public class Conversation internal constructor(
                     // Created only once a session token is in hand: a failed session request costs no room.
                     createTransport = { token ->
                         val created = environment.transportRegistry.plugin(token.transport).createTransport(
-                            _audioOutput.value,
                             CaptureOptions(options.echoCancellation, options.mutedSpeechDetection),
                         )
-                        // A call hung up on by now shows nothing of its audio.
+                        // A call hung up on by now shows nothing of its audio, and does not set the phone up for one.
                         if (call.phase == CallPhase.STARTING) {
-                            router = created.router
+                            // Before the transport connects, so that the phone is set up for a call when the agent's audio arrives.
+                            audioSession = environment.audioSession().also { it.start(_audioOutput.value, audioSessionListener(call)) }
                             // Before the agent's first sound, so the call never plays at another volume.
                             created.audio?.setAgentVolume(_outputVolume.value)
                             if (options.mutedSpeechDetection) {
@@ -432,7 +497,10 @@ public class Conversation internal constructor(
     /** What was asked of [call] before its session existed is done to the session, before it connects. */
     private suspend fun onSessionCreated(call: Call, created: AgentSession) {
         call.session = created
-        if (created.micMuted != call.micMuted) created.setMicMuted(call.micMuted)
+        call.microphone.withLock {
+            val muted = call.micMuted || call.held
+            if (created.micMuted != muted) created.setMicMuted(muted)
+        }
         call.untilCreated.forEach { command -> command(created) }
         call.untilCreated.clear()
     }
@@ -473,10 +541,14 @@ public class Conversation internal constructor(
                 ConversationStatus.CONNECTED -> {
                     if (call.phase == CallPhase.STARTING) goLive(call, checkNotNull(call.session))
                     _status.value = event.status
+                    interruptIntoHold(call)
                 }
                 else -> _status.value = event.status
             }
-            is ConversationEvent.ModeChange -> _mode.value = event.mode
+            is ConversationEvent.ModeChange -> {
+                _mode.value = event.mode
+                interruptIntoHold(call)
+            }
             is ConversationEvent.UserTranscript ->
                 upsertMessage("user-${event.segmentId}", MessageRole.USER, event.text, event.isFinal)
             is ConversationEvent.AgentResponseDelta ->
@@ -493,8 +565,75 @@ public class Conversation internal constructor(
     private fun onMutedSpeech(call: Call, level: Float) {
         // Only for the call that is live, and only while it is muted: a report
         // that was on its way when the user unmuted or hung up says nothing.
-        if (call.phase != CallPhase.LIVE || !call.micMuted) return
+        // Nor on hold: its microphone is muted then without the user having muted it.
+        if (call.phase != CallPhase.LIVE || !call.micMuted || call.held) return
         _events.tryEmit(ConversationEvent.MutedSpeech(level))
+    }
+
+    /** What [call]'s audio session tells, brought to the conversation's dispatcher. */
+    private fun audioSessionListener(call: Call) = object : AudioSessionListener {
+        override fun onRoutes(routes: AudioRoutes) {
+            scope.launch { onAudioRoutes(call, routes) }
+        }
+
+        override fun onWaitingForFocus(waiting: Boolean) {
+            scope.launch { onWaitingForFocus(call, waiting) }
+        }
+    }
+
+    /** A call is held for as long as it waits for audio focus that Android will give it. */
+    private suspend fun onWaitingForFocus(call: Call, waiting: Boolean) {
+        if (!options.holdOnAudioFocusLoss) return
+        // Only for a call that still has the phone's audio: one that ended is not held or resumed anymore.
+        if (platformOwner !== call || (call.phase != CallPhase.STARTING && call.phase != CallPhase.LIVE)) return
+        if (call.held == waiting) return
+        call.held = waiting
+        showHold(waiting)
+        callAudio.value?.setAgentVolume(agentVolume())
+        feedFrameListeners()
+        // What the agent was saying when the hold began is not said into it. A call that is not
+        // live yet has no agent to interrupt: it does when the agent begins to speak into the hold.
+        if (waiting && call.phase == CallPhase.LIVE) call.session?.interrupt()
+        call.interruptOwed = waiting && call.phase != CallPhase.LIVE
+        try {
+            call.microphone.withLock { call.session?.setMicMuted(call.micMuted || call.held) }
+        } catch (error: FishAgentException) {
+            if (call.phase != CallPhase.HUNG_UP) _events.tryEmit(ConversationEvent.Error(error))
+        }
+    }
+
+    /**
+     * A call that started held interrupts the agent once it speaks: its
+     * greeting, which the user would not hear. That is the one interrupt of
+     * the hold, sent when there is something to interrupt.
+     */
+    private fun interruptIntoHold(call: Call) {
+        if (!call.interruptOwed || call.phase != CallPhase.LIVE || _mode.value != AgentMode.SPEAKING) return
+        call.interruptOwed = false
+        call.session?.interrupt()
+    }
+
+    private fun showHold(held: Boolean) {
+        if (_onHold.value == held) return
+        _onHold.value = held
+        _events.tryEmit(ConversationEvent.HoldChange(held))
+    }
+
+    /** How loud the agent plays right now: as [outputVolume] says, and not at all while the call is held. */
+    private fun agentVolume(): Float = if (_onHold.value) 0f else _outputVolume.value
+
+    private fun onAudioRoutes(call: Call, routes: AudioRoutes) {
+        // Only for a call that still shows its audio: a report that was on
+        // its way when the call ended says nothing.
+        if (platformOwner !== call || (call.phase != CallPhase.STARTING && call.phase != CallPhase.LIVE)) return
+        showAudioRoutes(routes.active, routes.available)
+    }
+
+    private fun showAudioRoutes(active: AudioOutputRoute?, available: Set<AudioOutputRoute>) {
+        if (active == _activeAudioOutput.value && available == _availableAudioOutputs.value) return
+        _activeAudioOutput.value = active
+        _availableAudioOutputs.value = available
+        _events.tryEmit(ConversationEvent.AudioOutputChange(active, available))
     }
 
     private fun upsertMessage(key: String, role: MessageRole, text: String, isFinal: Boolean) {
@@ -510,12 +649,14 @@ public class Conversation internal constructor(
         serviceRunning = environment.startCallService(notification)
     }
 
-    /** Stops showing [call]'s audio: its levels, its frames, its muted speech. Its room may still be on its way out. */
+    /** Stops showing [call]'s audio: its levels, its frames, its muted speech, its routes. Its room may still be on its way out. */
     private fun detachAudio(call: Call) {
         if (platformOwner !== call) return
         callAudio.value?.setMutedSpeechListener(null)
         callAudio.value = null
+        showHold(false)
         feedFrameListeners()
+        showAudioRoutes(null, emptySet())
     }
 
     /**
@@ -526,7 +667,8 @@ public class Conversation internal constructor(
         detachAudio(call)
         if (platformOwner === call) {
             platformOwner = null
-            router = null
+            audioSession?.end()
+            audioSession = null
             if (serviceRunning) {
                 serviceRunning = false
                 environment.stopCallService()
@@ -588,6 +730,10 @@ public class Conversation internal constructor(
      * the first unmute captures it. While a call is starting, this takes effect
      * before the microphone is captured: a call muted then captures nothing
      * until it is unmuted. Does nothing when there is no call.
+     *
+     * While the call is on hold ([onHold]) its microphone stays muted for the
+     * agent. [micMuted] has the new choice at once, and the choice applies
+     * when the call resumes.
      */
     public suspend fun setMicMuted(muted: Boolean): Unit = withContext(dispatcher) {
         val call = activeCall ?: return@withContext
@@ -603,8 +749,11 @@ public class Conversation internal constructor(
             if (platformOwner === call) startCallService()
         }
         // Before the session exists, the call keeps it, and the session is created with it.
-        call.session?.setMicMuted(muted)
-        call.micMuted = muted
+        // On hold the session's microphone stays muted, and this choice applies when the call resumes.
+        call.microphone.withLock {
+            call.session?.setMicMuted(muted || call.held)
+            call.micMuted = muted
+        }
         // Unless the call was hung up meanwhile: the flows are the next call's by now.
         if (call === activeCall) {
             _micMuted.value = muted
@@ -634,11 +783,36 @@ public class Conversation internal constructor(
         scope.launch { liveSession?.interrupt() }
     }
 
-    /** Changes where the agent's voice plays, now and for later calls. */
+    /**
+     * Changes where the agent's voice plays, now and for later calls.
+     *
+     * During a call, a route that is not in [availableAudioOutputs] is not
+     * taken: [audioOutput] and [activeAudioOutput] stay as they are, and
+     * [events] has a [ConversationEvent.Error] with
+     * [FishAgentErrorCode.DEVICE_CHANGE_FAILED]. `AUTO` is always taken.
+     *
+     * Without a call any route is taken, for the next call. A call that
+     * starts with a route the phone does not have then, a headset that is
+     * not connected for one, plays where it can and moves to that route when
+     * it comes.
+     */
     public fun setAudioOutput(route: AudioOutputRoute) {
         scope.launch {
+            // Known once the call's audio session has reported its routes.
+            val inCall = _activeAudioOutput.value != null
+            if (inCall && route != AudioOutputRoute.AUTO && route !in _availableAudioOutputs.value) {
+                _events.tryEmit(
+                    ConversationEvent.Error(
+                        FishAgentException(
+                            FishAgentErrorCode.DEVICE_CHANGE_FAILED,
+                            "The call cannot play on $route right now. It can play on: ${_availableAudioOutputs.value.joinToString()}",
+                        ),
+                    ),
+                )
+                return@launch
+            }
             _audioOutput.value = route
-            router?.route(route)
+            audioSession?.route(route)
         }
     }
 
@@ -659,7 +833,7 @@ public class Conversation internal constructor(
         require(!volume.isNaN()) { "The volume is not a number" }
         _outputVolume.value = volume.coerceIn(0f, 1f)
         // The newest value, whichever call to this method gets here last.
-        scope.launch { callAudio.value?.setAgentVolume(_outputVolume.value) }
+        scope.launch { callAudio.value?.setAgentVolume(agentVolume()) }
     }
 
     /**
@@ -706,7 +880,7 @@ public class Conversation internal constructor(
     private fun feedFrameListeners() {
         val audio = callAudio.value
         agentFrames.follow(audio)
-        microphoneFrames.follow(audio.takeUnless { _micMuted.value })
+        microphoneFrames.follow(audio.takeUnless { _micMuted.value || _onHold.value })
     }
 
     /** Registers a client tool for the current call, also one that is still starting, and every later one. */

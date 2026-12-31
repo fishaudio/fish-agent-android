@@ -1,7 +1,6 @@
 package com.fishaudio.agent.internal.transport.livekit
 
 import android.content.Context
-import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.transport.CallTransport
 import com.fishaudio.agent.internal.transport.CaptureOptions
 import com.fishaudio.agent.internal.transport.TransportPlugin
@@ -19,12 +18,11 @@ internal class LiveKitTransportPlugin(
 
     override val name: String get() = NAME
 
-    override fun createTransport(route: AudioOutputRoute, capture: CaptureOptions): CallTransport {
+    override fun createTransport(capture: CaptureOptions): CallTransport {
         val setup = AudioDeviceSetup.of(capture)
         val room = LiveKitRoomAdapter(context, scope, setup)
-        room.route(route)
         val transport = LiveKitTransport(room, scope, now, muteBySilence = setup.captureProcessor)
-        return CallTransport(transport, router = room, audio = room)
+        return CallTransport(transport, audio = room)
     }
 
     companion object {

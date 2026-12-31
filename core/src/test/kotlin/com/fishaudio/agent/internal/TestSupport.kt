@@ -8,7 +8,9 @@ import com.fishaudio.agent.audio.AudioOutputRoute
 import com.fishaudio.agent.internal.session.AgentSession
 import com.fishaudio.agent.internal.session.SessionDependencies
 import com.fishaudio.agent.internal.session.SessionTokenResolver
-import com.fishaudio.agent.internal.transport.AudioRouter
+import com.fishaudio.agent.internal.audio.session.AudioRoutes
+import com.fishaudio.agent.internal.audio.session.AudioSessionListener
+import com.fishaudio.agent.internal.audio.session.CallAudioSession
 import com.fishaudio.agent.internal.transport.CallAudio
 import com.fishaudio.agent.internal.transport.CallTransport
 import com.fishaudio.agent.internal.transport.CaptureOptions
@@ -61,6 +63,9 @@ internal class FakeTransport : Transport {
     var micEnabled = true
     var connectError: Throwable? = null
     var micError: Throwable? = null
+
+    /** When set, a change of the microphone waits for it, and changes take effect in the order they were asked for. */
+    var micGate: CompletableDeferred<Unit>? = null
     var disconnectError: Throwable? = null
     var disconnectCalls = 0
 
@@ -95,6 +100,7 @@ internal class FakeTransport : Transport {
     }
 
     override suspend fun setMicEnabled(enabled: Boolean) {
+        micGate?.await()
         micError?.let { throw it }
         micEnabled = enabled
     }
@@ -214,6 +220,38 @@ internal class FakeCallAudio : CallAudio {
     }
 }
 
+/** A call's audio session, faked: what was asked of it, in order. */
+internal class FakeCallAudioSession : CallAudioSession {
+    val asked = ArrayList<String>()
+    private var listener: AudioSessionListener? = null
+
+    override fun start(route: AudioOutputRoute, listener: AudioSessionListener) {
+        asked.add("start $route")
+        this.listener = listener
+    }
+
+    private fun started(): AudioSessionListener = checkNotNull(listener) { "the audio session was not started" }
+
+    /** The session tells the call's routes, as it does when it has them and when they change. */
+    fun report(active: AudioOutputRoute?, vararg available: AudioOutputRoute) {
+        started().onRoutes(AudioRoutes(active, linkedSetOf(*available)))
+    }
+
+    /** Another app takes the audio for a while, or Android answers the call's request with "later". */
+    fun waitForFocus() = started().onWaitingForFocus(true)
+
+    /** The call has the audio again, or lost it for good: it waits no longer. */
+    fun stopWaitingForFocus() = started().onWaitingForFocus(false)
+
+    override fun route(route: AudioOutputRoute) {
+        asked.add("route $route")
+    }
+
+    override fun end() {
+        asked.add("end")
+    }
+}
+
 /**
  * A plugin that hands out [FakeTransport]s. By default it stands in for the
  * transport that [validToken] names.
@@ -223,9 +261,6 @@ internal class FakeTransportPlugin(override val name: String = "livekit") : Tran
     val transports = ArrayList<FakeTransport>()
     var nextTransport = FakeTransport()
 
-    /** Every route asked for: the one each call started with, then each change. */
-    val routes = ArrayList<AudioOutputRoute>()
-
     /** The capture options each call started with, in order. This plugin captures nothing and does nothing with them. */
     val captures = ArrayList<CaptureOptions>()
 
@@ -233,14 +268,13 @@ internal class FakeTransportPlugin(override val name: String = "livekit") : Tran
     val audios = ArrayList<FakeCallAudio>()
     var offersAudio = true
 
-    override fun createTransport(route: AudioOutputRoute, capture: CaptureOptions): CallTransport {
+    override fun createTransport(capture: CaptureOptions): CallTransport {
         val created = nextTransport
         nextTransport = FakeTransport()
         transports.add(created)
-        routes.add(route)
         captures.add(capture)
         val audio = if (offersAudio) FakeCallAudio().also(audios::add) else null
-        return CallTransport(created, AudioRouter { routes.add(it) }, audio)
+        return CallTransport(created, audio)
     }
 }
 

@@ -74,6 +74,8 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
         audioOutput = when (settings[Settings.audioOutput]) {
             "speaker" -> AudioOutputRoute.SPEAKER
             "earpiece" -> AudioOutputRoute.EARPIECE
+            "wired_headset" -> AudioOutputRoute.WIRED_HEADSET
+            "bluetooth" -> AudioOutputRoute.BLUETOOTH
             else -> AudioOutputRoute.AUTO
         }
         callNotification = if (settings[Settings.callNotification]) {
@@ -91,6 +93,7 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
         // It changes how mute works, so an app turns it on only to tell its
         // user "you are muted".
         mutedSpeechDetection = settings[Settings.mutedSpeechDetection]
+        holdOnAudioFocusLoss = settings[Settings.holdOnAudioFocusLoss]
     }
 
     private fun newConversation(options: ConversationOptions) = Conversation(

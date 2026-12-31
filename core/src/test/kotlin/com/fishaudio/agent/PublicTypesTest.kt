@@ -35,6 +35,7 @@ class PublicTypesTest {
         assertEquals("Call in progress", conversationOptions.callNotification?.title)
         assertEquals(EchoCancellationMode.AUTO, conversationOptions.echoCancellation)
         assertFalse(conversationOptions.mutedSpeechDetection)
+        assertTrue(conversationOptions.holdOnAudioFocusLoss)
     }
 
     @Test
@@ -112,6 +113,13 @@ class PublicTypesTest {
         assertNotEquals(software, ConversationOptions())
         assertTrue(software.toString(), "echoCancellation=software" in software.toString())
 
+        val talkingOver = ConversationOptions { holdOnAudioFocusLoss = false }
+        assertFalse(talkingOver.toBuilder().build().holdOnAudioFocusLoss)
+        assertEquals(talkingOver, talkingOver.toBuilder().build())
+        assertEquals(talkingOver.hashCode(), talkingOver.toBuilder().build().hashCode())
+        assertNotEquals(talkingOver, ConversationOptions())
+        assertTrue(talkingOver.toString(), "holdOnAudioFocusLoss=false" in talkingOver.toString())
+
         val detecting = ConversationOptions { mutedSpeechDetection = true }
         assertTrue(detecting.toBuilder().build().mutedSpeechDetection)
         assertEquals(detecting, detecting.toBuilder().build())
@@ -181,6 +189,8 @@ class PublicTypesTest {
         assertEquals("speaker", AudioOutputRoute.SPEAKER.value)
         assertEquals("speaker", AudioOutputRoute.SPEAKER.toString())
         assertNotEquals(AudioOutputRoute.SPEAKER, AudioOutputRoute.EARPIECE)
+        assertEquals("wired_headset", AudioOutputRoute.WIRED_HEADSET.value)
+        assertEquals("bluetooth", AudioOutputRoute.BLUETOOTH.value)
 
         assertEquals("auto", EchoCancellationMode.AUTO.value)
         assertEquals("software", EchoCancellationMode.SOFTWARE.toString())

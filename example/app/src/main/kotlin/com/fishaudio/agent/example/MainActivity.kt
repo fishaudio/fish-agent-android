@@ -71,10 +71,17 @@ class MainActivity : ComponentActivity() {
     private val conversation: Conversation get() = model.conversation.value
 
     /** The routes on the Audio tab. The SDK can add routes in a later release. */
-    private val audioRoutes = listOf(AudioOutputRoute.AUTO, AudioOutputRoute.SPEAKER, AudioOutputRoute.EARPIECE)
+    private val audioRoutes = listOf(
+        AudioOutputRoute.AUTO,
+        AudioOutputRoute.SPEAKER,
+        AudioOutputRoute.EARPIECE,
+        AudioOutputRoute.WIRED_HEADSET,
+        AudioOutputRoute.BLUETOOTH,
+    )
     private val routeIds = audioRoutes.map { View.generateViewId() }
 
     private lateinit var statusView: TextView
+    private lateinit var holdView: TextView
     private lateinit var sessionView: TextView
     private lateinit var errorView: TextView
     private lateinit var callButton: Button
@@ -86,6 +93,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var messagesView: TextView
     private lateinit var transcriptView: TextView
     private lateinit var eventsView: TextView
+    private lateinit var activeRouteView: TextView
     private lateinit var routeGroup: RadioGroup
     private lateinit var volumeBar: SeekBar
     private lateinit var volumeView: TextView
@@ -270,6 +278,24 @@ class MainActivity : ComponentActivity() {
             }
         }
         launch {
+            // A hold starts and ends by itself. The app only shows it.
+            conversation.onHold.collect { held ->
+                holdView.visibility = if (held) View.VISIBLE else View.GONE
+                log("hold", "onHold" to held)
+            }
+        }
+        launch {
+            combine(conversation.activeAudioOutput, conversation.availableAudioOutputs) { active, available ->
+                activeRouteView.text = active?.let(::routeName) ?: "Nothing: there is no call"
+                // Before a call any route can be asked for. During one, the routes the call can play on.
+                audioRoutes.forEachIndexed { index, route ->
+                    routeGroup.findViewById<View>(routeIds[index]).isEnabled =
+                        active == null || route == AudioOutputRoute.AUTO || route in available
+                }
+                log("routes", "active" to active?.value, "available" to available.joinToString(",") { it.value })
+            }.collect {}
+        }
+        launch {
             conversation.events.collect { event ->
                 model.note(event.toString())
                 when (event) {
@@ -413,6 +439,10 @@ class MainActivity : ComponentActivity() {
             textSize = 16f
             setTypeface(typeface, Typeface.BOLD)
         }
+        holdView = TextView(this).apply {
+            text = "On hold: another app has the audio. The call resumes by itself."
+            visibility = View.GONE
+        }
         sessionView = TextView(this).apply {
             textSize = 12f
             setTextIsSelectable(true)
@@ -424,6 +454,7 @@ class MainActivity : ComponentActivity() {
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(statusView)
+                    addView(holdView)
                     addView(sessionView)
                 },
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
@@ -509,13 +540,14 @@ class MainActivity : ComponentActivity() {
 
     /** Where the agent plays, how loud, and the audio itself as frames. */
     private fun buildAudioTab(): View {
+        activeRouteView = TextView(this)
         routeGroup = RadioGroup(this).apply {
-            orientation = RadioGroup.HORIZONTAL
+            orientation = RadioGroup.VERTICAL
             audioRoutes.forEachIndexed { index, route ->
                 addView(
                     RadioButton(this@MainActivity).apply {
                         id = routeIds[index]
-                        text = route.value.replaceFirstChar { it.uppercase() }
+                        text = routeName(route)
                     },
                 )
             }
@@ -552,6 +584,8 @@ class MainActivity : ComponentActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(heading("The agent plays on"))
+            addView(activeRouteView)
+            addView(heading("Ask for"))
             addView(routeGroup)
             addView(heading("The agent's volume"))
             addView(volume)
@@ -581,6 +615,9 @@ class MainActivity : ComponentActivity() {
     private fun evenRow(vararg views: View) = LinearLayout(this).apply {
         for (view in views) addView(view, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
     }
+
+    /** A route as the screen names it: "Wired headset" for `wired_headset`. */
+    private fun routeName(route: AudioOutputRoute): String = route.value.replace('_', ' ').replaceFirstChar { it.uppercase() }
 
     private fun heading(text: String) = TextView(this).apply {
         this.text = text
