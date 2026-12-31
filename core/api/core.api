@@ -69,6 +69,7 @@ public final class com/fishaudio/agent/Conversation : java/lang/AutoCloseable {
 	public final fun getMessages ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getMicMuted ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getMode ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getOnHold ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getOutputLevel ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getOutputVolume ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getSessionId ()Ljava/lang/String;
@@ -136,6 +137,13 @@ public final class com/fishaudio/agent/ConversationEvent$Disconnect : com/fishau
 public final class com/fishaudio/agent/ConversationEvent$Error : com/fishaudio/agent/ConversationEvent {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getError ()Lcom/fishaudio/agent/FishAgentException;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/fishaudio/agent/ConversationEvent$HoldChange : com/fishaudio/agent/ConversationEvent {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOnHold ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -216,6 +224,7 @@ public final class com/fishaudio/agent/ConversationOptions {
 	public final fun getAudioOutput ()Lcom/fishaudio/agent/audio/AudioOutputRoute;
 	public final fun getCallNotification ()Lcom/fishaudio/agent/CallNotification;
 	public final fun getEchoCancellation ()Lcom/fishaudio/agent/audio/EchoCancellationMode;
+	public final fun getHoldOnAudioFocusLoss ()Z
 	public final fun getMutedSpeechDetection ()Z
 	public fun hashCode ()I
 	public final fun toBuilder ()Lcom/fishaudio/agent/ConversationOptions$Builder;
@@ -228,10 +237,12 @@ public final class com/fishaudio/agent/ConversationOptions$Builder {
 	public final fun getAudioOutput ()Lcom/fishaudio/agent/audio/AudioOutputRoute;
 	public final fun getCallNotification ()Lcom/fishaudio/agent/CallNotification;
 	public final fun getEchoCancellation ()Lcom/fishaudio/agent/audio/EchoCancellationMode;
+	public final fun getHoldOnAudioFocusLoss ()Z
 	public final fun getMutedSpeechDetection ()Z
 	public final fun setAudioOutput (Lcom/fishaudio/agent/audio/AudioOutputRoute;)V
 	public final fun setCallNotification (Lcom/fishaudio/agent/CallNotification;)V
 	public final fun setEchoCancellation (Lcom/fishaudio/agent/audio/EchoCancellationMode;)V
+	public final fun setHoldOnAudioFocusLoss (Z)V
 	public final fun setMutedSpeechDetection (Z)V
 }
 

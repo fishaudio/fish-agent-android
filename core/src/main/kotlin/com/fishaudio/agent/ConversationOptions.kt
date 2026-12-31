@@ -48,12 +48,22 @@ public class ConversationOptions internal constructor(builder: Builder) {
      */
     public val mutedSpeechDetection: Boolean = builder.mutedSpeechDetection
 
+    /**
+     * Whether a call is held while another app has the audio for a while, an
+     * incoming phone call for one: the microphone is muted, the agent is
+     * silent and what it was saying is interrupted, until Android gives the
+     * audio back (see [Conversation.onHold]). On by default. Off, a call
+     * takes no notice of other apps' audio and goes on beside them.
+     */
+    public val holdOnAudioFocusLoss: Boolean = builder.holdOnAudioFocusLoss
+
     /** A builder that starts from these values. */
     public fun toBuilder(): Builder = Builder().also {
         it.audioOutput = audioOutput
         it.callNotification = callNotification
         it.echoCancellation = echoCancellation
         it.mutedSpeechDetection = mutedSpeechDetection
+        it.holdOnAudioFocusLoss = holdOnAudioFocusLoss
     }
 
     override fun equals(other: Any?): Boolean =
@@ -61,13 +71,16 @@ public class ConversationOptions internal constructor(builder: Builder) {
             audioOutput == other.audioOutput &&
             callNotification == other.callNotification &&
             echoCancellation == other.echoCancellation &&
-            mutedSpeechDetection == other.mutedSpeechDetection
+            mutedSpeechDetection == other.mutedSpeechDetection &&
+            holdOnAudioFocusLoss == other.holdOnAudioFocusLoss
 
-    override fun hashCode(): Int = Objects.hash(audioOutput, callNotification, echoCancellation, mutedSpeechDetection)
+    override fun hashCode(): Int =
+        Objects.hash(audioOutput, callNotification, echoCancellation, mutedSpeechDetection, holdOnAudioFocusLoss)
 
     override fun toString(): String =
         "ConversationOptions(audioOutput=$audioOutput, callNotification=$callNotification, " +
-            "echoCancellation=$echoCancellation, mutedSpeechDetection=$mutedSpeechDetection)"
+            "echoCancellation=$echoCancellation, mutedSpeechDetection=$mutedSpeechDetection, " +
+            "holdOnAudioFocusLoss=$holdOnAudioFocusLoss)"
 
     /** Collects the values of [ConversationOptions]. Every property is described on [ConversationOptions]. */
     @FishAgentDsl
@@ -76,6 +89,7 @@ public class ConversationOptions internal constructor(builder: Builder) {
         public var callNotification: CallNotification? = CallNotification()
         public var echoCancellation: EchoCancellationMode = EchoCancellationMode.AUTO
         public var mutedSpeechDetection: Boolean = false
+        public var holdOnAudioFocusLoss: Boolean = true
 
         public fun build(): ConversationOptions = ConversationOptions(this)
     }

@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
     private val routeIds = audioRoutes.map { View.generateViewId() }
 
     private lateinit var statusView: TextView
+    private lateinit var holdView: TextView
     private lateinit var sessionView: TextView
     private lateinit var errorView: TextView
     private lateinit var callButton: Button
@@ -351,6 +352,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         launch {
+            // A hold starts and ends by itself. The app only shows it.
+            conversation.onHold.collect { held ->
+                holdView.visibility = if (held) View.VISIBLE else View.GONE
+                log("hold", "onHold" to held)
+            }
+        }
+        launch {
             combine(conversation.activeAudioOutput, conversation.availableAudioOutputs) { active, available ->
                 activeRouteView.text = active?.let(::routeName) ?: "Nothing: there is no call"
                 // Before a call any route can be asked for. During one, the routes the call can play on.
@@ -512,6 +520,10 @@ class MainActivity : ComponentActivity() {
             textSize = 16f
             setTypeface(typeface, Typeface.BOLD)
         }
+        holdView = TextView(this).apply {
+            text = "On hold: another app has the audio. The call resumes by itself."
+            visibility = View.GONE
+        }
         sessionView = TextView(this).apply {
             textSize = 12f
             setTextIsSelectable(true)
@@ -523,6 +535,7 @@ class MainActivity : ComponentActivity() {
                 LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(statusView)
+                    addView(holdView)
                     addView(sessionView)
                 },
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),

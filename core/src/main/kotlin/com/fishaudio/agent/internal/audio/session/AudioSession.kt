@@ -70,9 +70,12 @@ private fun RouteType.asOutput(): AudioOutputRoute = when (this) {
  * the steps after it still run, so that an ending call restores all it can.
  *
  * What it changes is the whole phone's, and another app may have the audio
- * when the call starts: a phone call, for one. The microphone mute is then
- * that app's and the session leaves it alone, and the mode it ends in is not
- * one that only a phone call has.
+ * when the call starts or take it for a while during the call: a phone call,
+ * for one. While the call waits for the audio the session asks nothing of the
+ * phone's audio. It sets the phone up, or again, when the call has the audio,
+ * and at an end during the wait it takes back its own requests and leaves the
+ * phone's switches as that app has them. The mode it ends in is never one
+ * that only a phone call has.
  *
  * Used on one thread only, the one [platform] calls back on and [later] runs
  * its tasks on. One session serves one call: [start], any number of [route],
@@ -82,8 +85,8 @@ private fun RouteType.asOutput(): AudioOutputRoute = when (this) {
 internal class AudioSession(
     private val platform: AudioPlatform,
     private val later: Later,
-    /** Told the call's routes once the session has them, and each time they change. Called on the session's thread. */
-    private val onRoutes: (AudioRoutes) -> Unit = {},
+    /** Called on the session's thread. */
+    private val listener: AudioSessionListener = Unheard,
 ) {
     /** The phone's audio before the call. Set from [start] to [end]. */
     private var before: PhoneAudio? = null
@@ -110,29 +113,35 @@ internal class AudioSession(
     /** Whether this session took the phone's microphone mute off. Only then does it put the mute back on. */
     private var unmuted = false
 
+    /** Whether the session has set the phone up for the call, which it does once the call does not wait for the audio. */
+    private var setUp = false
+
     /** Android's answer to the call's request for audio focus. `null` before [start] and after [end]. */
     var focus: AudioFocusAnswer? = null
         private set
 
+    /** Whether the call waits for audio focus that Android will give it, as [listener] was last told. */
+    private var waitingForFocus = false
+
+    /** Whether the call has the audio focus now: granted at its start, or gained since and not lost. */
+    private var hasFocus = false
+
     fun start(route: AudioOutputRoute) = unfailing {
         if (before != null) return@unfailing
-        val before = PhoneAudio(
+        before = PhoneAudio(
             mode = attempt("read the audio mode") { platform.mode } ?: AudioManager.MODE_NORMAL,
-            microphoneMuted = attempt("read the microphone mute") { platform.microphoneMuted } ?: false,
             speakerphoneOn = attempt("read the speakerphone switch") { platform.speakerphoneOn } ?: false,
         )
-        this.before = before
         requested = route
+        attempt("watch the audio focus") { platform.onFocusChanged = { change -> unfailing { onFocusChanged(change) } } }
         focus = attempt("ask for audio focus") { platform.requestFocus() } ?: AudioFocusAnswer.REFUSED
         if (focus != AudioFocusAnswer.GRANTED) Log.w(TAG, "The call has no audio focus yet: Android answered $focus")
-        // A microphone left muted for the whole phone would make a silent call. Without the focus
-        // another app has the audio, and a mute set there, in a phone call for one, stays.
-        if (focus == AudioFocusAnswer.GRANTED && before.microphoneMuted) {
-            unmuted = attempt("unmute the phone's microphone") { platform.microphoneMuted = false } != null
-        }
-        attempt("enter communication mode") { platform.mode = AudioManager.MODE_IN_COMMUNICATION }
+        hasFocus = focus == AudioFocusAnswer.GRANTED
+        // Android grants a delayed request once whoever has the focus lets go. A refused one it never grants.
+        waitForFocus(focus == AudioFocusAnswer.DELAYED)
         attempt("watch the audio routes") { platform.onRoutesChanged = { unfailing(::applyRoute) } }
-        applyRoute()
+        // A call that waits only tells the routes the phone has. It is set up when the focus comes.
+        if (waitingForFocus) applyRoute() else takeAudio()
     }
 
     /** Changes the requested route. Before [start] and after [end] it does nothing. */
@@ -146,27 +155,93 @@ internal class AudioSession(
     }
 
     /**
+     * The call waits for focus only while Android has promised it: during a
+     * loss for a while, and after a delayed answer. A loss for good is not
+     * waited out, since no gain follows it.
+     */
+    private fun onFocusChanged(change: AudioFocusChange) {
+        if (before == null) return
+        val waited = waitingForFocus
+        hasFocus = change == AudioFocusChange.GAINED
+        waitForFocus(change == AudioFocusChange.LOST_FOR_NOW)
+        if (change == AudioFocusChange.LOST_FOR_NOW) {
+            // A route's check waits with the call: whoever has the audio now may take the headset's voice link.
+            stopChecking()
+        } else if (waited) {
+            // The wait is over, with the focus or without it for good. The phone is set up at last, or
+            // again: the app that had the audio may have moved what the whole phone shares.
+            takeAudio()
+        }
+    }
+
+    /**
+     * Sets the phone up for the call: at the start of a call that does not
+     * wait for the audio, and each time the wait is over.
+     */
+    private fun takeAudio() {
+        // A microphone left muted for the whole phone would make a silent call. Without the focus
+        // another app has the audio, and a mute set there, in a phone call for one, stays.
+        if (hasFocus && attempt("read the microphone mute") { platform.microphoneMuted } == true) {
+            if (attempt("unmute the phone's microphone") { platform.microphoneMuted = false } != null) unmuted = true
+        }
+        attempt("enter communication mode") { platform.mode = AudioManager.MODE_IN_COMMUNICATION }
+        setUp = true
+        // Sent even when the call was on this route before the wait.
+        stopChecking()
+        selected = null
+        applyRoute()
+    }
+
+    private fun waitForFocus(waiting: Boolean) {
+        if (waiting == waitingForFocus) return
+        waitingForFocus = waiting
+        listener.onWaitingForFocus(waiting)
+    }
+
+    /**
      * Sends call audio where the requested route says, given the routes the
      * phone has now. Also called when those change, so a headset that is
-     * connected or removed moves the call's audio when the requested route says so.
+     * connected or removed moves the call's audio when the requested route
+     * says so. While the call waits for the audio it only tells the routes.
      */
     private fun applyRoute() {
         if (before == null) return
         val available = attempt("read the audio routes") { platform.availableRoutes() } ?: return
         val choosable = choosableRoutes(available)
         failed.retainAll(available)
-        val route = routeFor(requested, choosable - failed)
-        if (route != selected) {
-            stopChecking()
-            selected = route
-            if (route != null && !send(route)) return passOver(route)
+        if (waitingForFocus) {
+            // Where the phone plays is not the call's to say now. The route is sent when the call has the audio.
+            if (selected !in choosable) selected = null
+        } else {
+            val route = routeFor(requested, choosable - failed)
+            if (route != selected) {
+                stopChecking()
+                selected = route
+                if (route != null && !send(route)) return passOver(route)
+            } else if (route != null && lostCallAudio(route)) {
+                Log.w(TAG, "$route does not carry call audio anymore. The call asks for it again.")
+                if (!send(route)) return passOver(route)
+            }
         }
         val routes = AudioRoutes(selected?.asOutput(), HEADSET_FIRST.filter { it in choosable }.mapTo(LinkedHashSet()) { it.asOutput() })
         if (routes != reported) {
             reported = routes
-            onRoutes(routes)
+            listener.onRoutes(routes)
         }
     }
+
+    /**
+     * Whether [route], which the call was sent to and which had its time to
+     * come up, carries no call audio now: a headset's voice link dropped, or
+     * the device Android was asked for is gone while another of its type is
+     * there. Asked for again, it has the same time to come up as at first.
+     *
+     * Only a call that has the audio focus looks: without it another app can
+     * have the audio, and what a route lost to a phone call is not to be
+     * taken back from it.
+     */
+    private fun lostCallAudio(route: RouteType): Boolean =
+        hasFocus && cancelCheck == null && attempt("see whether $route carries call audio") { platform.isActive(route) } == false
 
     /** Asks Android to play the call on [route]. `false` when Android did not take the request. */
     private fun send(route: RouteType): Boolean {
@@ -205,19 +280,28 @@ internal class AudioSession(
     private fun putBack() {
         val before = before ?: return
         this.before = null
+        // At an end during the wait another app has the audio, a phone call for one.
+        val waiting = waitingForFocus
         stopChecking()
         selected = null
         failed.clear()
         reported = null
         focus = null
+        waitingForFocus = false
+        attempt("stop watching the audio focus") { platform.onFocusChanged = null }
         attempt("stop watching the audio routes") { platform.onRoutesChanged = null }
-        attempt("give back the audio route") { platform.clearSelection() }
-        attempt("restore the audio mode") { platform.mode = modeToPutBack(before.mode) }
-        if (unmuted) {
-            unmuted = false
-            attempt("mute the phone's microphone again") { platform.microphoneMuted = true }
+        if (setUp) {
+            setUp = false
+            attempt("give back the audio route") { platform.clearSelection() }
+            attempt("restore the audio mode") { platform.mode = modeToPutBack(before.mode) }
         }
-        attempt("restore the speakerphone switch") { platform.speakerphoneOn = before.speakerphoneOn }
+        // The two switches are the whole phone's, and that app's for now: they stay as it has them.
+        if (!waiting) {
+            if (unmuted) attempt("mute the phone's microphone again") { platform.microphoneMuted = true }
+            attempt("restore the speakerphone switch") { platform.speakerphoneOn = before.speakerphoneOn }
+        }
+        unmuted = false
+        hasFocus = false
         attempt("abandon audio focus") { platform.abandonFocus() }
     }
 
@@ -263,5 +347,10 @@ internal class AudioSession(
         }
     }
 
-    private class PhoneAudio(val mode: Int, val microphoneMuted: Boolean, val speakerphoneOn: Boolean)
+    private class PhoneAudio(val mode: Int, val speakerphoneOn: Boolean)
+
+    private object Unheard : AudioSessionListener {
+        override fun onRoutes(routes: AudioRoutes) = Unit
+        override fun onWaitingForFocus(waiting: Boolean) = Unit
+    }
 }

@@ -9,6 +9,7 @@ import com.fishaudio.agent.internal.session.AgentSession
 import com.fishaudio.agent.internal.session.SessionDependencies
 import com.fishaudio.agent.internal.session.SessionTokenResolver
 import com.fishaudio.agent.internal.audio.session.AudioRoutes
+import com.fishaudio.agent.internal.audio.session.AudioSessionListener
 import com.fishaudio.agent.internal.audio.session.CallAudioSession
 import com.fishaudio.agent.internal.transport.CallAudio
 import com.fishaudio.agent.internal.transport.CallTransport
@@ -62,6 +63,9 @@ internal class FakeTransport : Transport {
     var micEnabled = true
     var connectError: Throwable? = null
     var micError: Throwable? = null
+
+    /** When set, a change of the microphone waits for it, and changes take effect in the order they were asked for. */
+    var micGate: CompletableDeferred<Unit>? = null
     var disconnectError: Throwable? = null
     var disconnectCalls = 0
 
@@ -96,6 +100,7 @@ internal class FakeTransport : Transport {
     }
 
     override suspend fun setMicEnabled(enabled: Boolean) {
+        micGate?.await()
         micError?.let { throw it }
         micEnabled = enabled
     }
@@ -218,17 +223,25 @@ internal class FakeCallAudio : CallAudio {
 /** A call's audio session, faked: what was asked of it, in order. */
 internal class FakeCallAudioSession : CallAudioSession {
     val asked = ArrayList<String>()
-    private var onRoutes: ((AudioRoutes) -> Unit)? = null
+    private var listener: AudioSessionListener? = null
 
-    override fun start(route: AudioOutputRoute, onRoutes: (AudioRoutes) -> Unit) {
+    override fun start(route: AudioOutputRoute, listener: AudioSessionListener) {
         asked.add("start $route")
-        this.onRoutes = onRoutes
+        this.listener = listener
     }
+
+    private fun started(): AudioSessionListener = checkNotNull(listener) { "the audio session was not started" }
 
     /** The session tells the call's routes, as it does when it has them and when they change. */
     fun report(active: AudioOutputRoute?, vararg available: AudioOutputRoute) {
-        checkNotNull(onRoutes) { "the audio session was not started" }(AudioRoutes(active, linkedSetOf(*available)))
+        started().onRoutes(AudioRoutes(active, linkedSetOf(*available)))
     }
+
+    /** Another app takes the audio for a while, or Android answers the call's request with "later". */
+    fun waitForFocus() = started().onWaitingForFocus(true)
+
+    /** The call has the audio again, or lost it for good: it waits no longer. */
+    fun stopWaitingForFocus() = started().onWaitingForFocus(false)
 
     override fun route(route: AudioOutputRoute) {
         asked.add("route $route")
