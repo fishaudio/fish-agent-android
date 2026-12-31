@@ -75,6 +75,8 @@ class CallViewModel(application: Application, launch: SavedStateHandle) : Androi
         audioOutput = when (settings[Settings.audioOutput]) {
             "speaker" -> AudioOutputRoute.SPEAKER
             "earpiece" -> AudioOutputRoute.EARPIECE
+            "wired_headset" -> AudioOutputRoute.WIRED_HEADSET
+            "bluetooth" -> AudioOutputRoute.BLUETOOTH
             else -> AudioOutputRoute.AUTO
         }
         callNotification = if (settings[Settings.callNotification]) {

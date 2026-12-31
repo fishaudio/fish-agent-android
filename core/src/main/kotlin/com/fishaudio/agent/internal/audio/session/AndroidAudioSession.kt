@@ -37,7 +37,7 @@ internal class AndroidAudioSession(private val context: Context) : CallAudioSess
     /** Used on the audio thread only. */
     private var session: AudioSession? = null
 
-    override fun start(route: AudioOutputRoute) {
+    override fun start(route: AudioOutputRoute, onRoutes: (AudioRoutes) -> Unit) {
         if (handler != null) return
         val handler = AudioThread.handler().also { this.handler = it }
         handler.post {
@@ -46,7 +46,7 @@ internal class AndroidAudioSession(private val context: Context) : CallAudioSess
             } else {
                 SwitchesPlatform(context, audioManager, handler)
             }
-            session = AudioSession(platform, handler::later).also { it.start(route) }
+            session = AudioSession(platform, handler::later, onRoutes).also { it.start(route) }
         }
     }
 
@@ -291,8 +291,8 @@ internal class SwitchesPlatform(
 
 /**
  * The route type of a device, by its `AudioDeviceInfo.TYPE_` value. `null`
- * for a device a call is not routed to by its type, a hearing aid or a dock
- * for example: Android may still play the call there by itself.
+ * for a device a call is not routed to by its type, a dock for example:
+ * Android may still play the call there by itself.
  */
 @RequiresApi(Build.VERSION_CODES.S)
 internal fun routeTypeOf(deviceType: Int): RouteType? = when (deviceType) {
@@ -306,6 +306,7 @@ internal fun routeTypeOf(deviceType: Int): RouteType? = when (deviceType) {
     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
     AudioDeviceInfo.TYPE_BLE_HEADSET,
     AudioDeviceInfo.TYPE_BLE_SPEAKER,
+    AudioDeviceInfo.TYPE_HEARING_AID,
     -> RouteType.BLUETOOTH
     else -> null
 }
