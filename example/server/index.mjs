@@ -12,6 +12,13 @@ import { createServer } from "node:http";
 const API_KEY = process.env.FISH_API_KEY;
 const AGENT_ID = process.env.FISH_AGENT_ID;
 const PORT = Number(process.env.PORT ?? 3001);
+// Whoever reaches this server gets session tokens for the agent, so it
+// listens on this machine only. That is enough for an emulator and for a
+// phone behind `adb reverse`. For a phone on the same network, set
+// LISTEN_HOST to 0.0.0.0, on a network you trust. An empty LISTEN_HOST is
+// none. The name is this backend's own: HOST is taken, tcsh sets it to the
+// machine's name and conda to the platform it compiles for.
+const HOST = process.env.LISTEN_HOST || "127.0.0.1";
 const LANGUAGES = new Set(["en", "ja", "zh", "ko", "es", "fr", "de", "pt", "it", "nl"]);
 
 if (!API_KEY || !AGENT_ID) {
@@ -40,6 +47,11 @@ createServer(async (req, res) => {
     res.writeHead(400).end();
     return;
   }
+  // Valid JSON can still be something else than an object: null, a number, a list.
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    res.writeHead(400).end();
+    return;
+  }
   // The agent is the backend's choice, never the app's. The app may only pick
   // from what the backend allows: here, the reply language and its time zone.
   const request = {
@@ -59,4 +71,9 @@ createServer(async (req, res) => {
     res.writeHead(502, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: `Could not reach Fish Audio: ${String(error)}` }));
   }
-}).listen(PORT, "0.0.0.0", () => console.log(`token backend on :${PORT} (POST /agent-session)`));
+}).listen(PORT, HOST, function () {
+  const { address, port } = this.address();
+  // A URL has an IPv6 address in brackets.
+  const host = address.includes(":") ? `[${address}]` : address;
+  console.log(`token backend on http://${host}:${port} (POST /agent-session)`);
+});

@@ -61,7 +61,7 @@ val token = SessionToken.fromJson(responseBody)
 conversation.startSession(SessionAuth.Token(token))
 ```
 
-During development, `localhost` is the phone, not your computer. On an emulator your computer is `10.0.2.2`. On a phone, use your computer's LAN address or forward the port with `adb reverse tcp:3001 tcp:3001`.
+During development, `localhost` is the phone, not your computer. On an emulator your computer is `10.0.2.2`. On a phone, forward the port with `adb reverse tcp:3001 tcp:3001`, after which the phone's `localhost:3001` is your computer's, or use your computer's LAN address. The LAN address takes a backend that listens on the network: the example's listens on your computer only, unless it is started with `LISTEN_HOST=0.0.0.0` ([`example/README.md`](../example/README.md)).
 
 ### Public agent
 
@@ -90,11 +90,32 @@ Anyone with the agent ID can start sessions, billed to the agent's owner. For a 
 
 ## Quick start
 
-Keep the `Conversation` somewhere that outlives an Activity instance. Android recreates an Activity when the device rotates and at other configuration changes; a `Conversation` that is closed in `onDestroy` ends the call each time.
+Keep the `Conversation`, and start its calls, somewhere that outlives an Activity instance. Android recreates an Activity when the device rotates and at other configuration changes. A `Conversation` that is closed in `onDestroy` ends the call each time, and a token request made in the Activity's scope is cancelled with it, so the call never starts.
 
 ```kotlin
 class CallViewModel(application: Application) : AndroidViewModel(application) {
     val conversation = Conversation(application)
+
+    /** Why the last start failed, for whichever Activity is there to show it. */
+    val startError = MutableStateFlow<Exception?>(null)
+
+    fun startCall() {
+        viewModelScope.launch {
+            startError.value = null
+            try {
+                val token = SessionToken.fromJson(fetchTokenFromYourBackend())
+                conversation.startSession(SessionAuth.Token(token))
+            } catch (_: ConversationStartCancelledException) {
+                // The user hung up while the call was starting.
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                // A FishAgentException when the call did not start: its code says why. Anything else
+                // is the request to your backend that failed, or an answer that is no session token.
+                startError.value = error
+            }
+        }
+    }
 
     override fun onCleared() = conversation.close()
 }
@@ -103,16 +124,8 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
 ```kotlin
 // In an Activity or a composable's click handler:
 lifecycleScope.launch {
-    // The SDK does not ask for the microphone permission. Ask first.
-    if (!FishAgentPermissions.requestMicrophonePermission(activity)) return@launch
-    try {
-        val token = SessionToken.fromJson(fetchTokenFromYourBackend())
-        viewModel.conversation.startSession(SessionAuth.Token(token))
-    } catch (_: ConversationStartCancelledException) {
-        // The user hung up while the call was starting.
-    } catch (error: FishAgentException) {
-        showError(error.code, error.message)
-    }
+    // The SDK does not ask for the microphone permission. Ask first: that takes the Activity.
+    if (FishAgentPermissions.requestMicrophonePermission(activity)) viewModel.startCall()
 }
 ```
 
@@ -163,7 +176,8 @@ The rest of the SDK, one page per topic:
 | `mic_permission_denied` from `startSession` | The app does not hold `RECORD_AUDIO`. Call `FishAgentPermissions.requestMicrophonePermission` first. |
 | `IllegalStateException`: another Conversation has a call in progress | Only one call runs per app. End the other call, or use one `Conversation` for the app. |
 | A public agent fails with `origin_forbidden` | The agent restricts origins. Pass `origin`, matching one of its allowed origins exactly (scheme, host and port). |
-| The token request fails on an emulator or phone | `localhost` is the device. Use `10.0.2.2` on an emulator, or your computer's LAN address. Plain `http` also needs `android:usesCleartextTraffic="true"` during development. |
+| The token request fails on an emulator or phone | `localhost` is the device. Use `10.0.2.2` on an emulator. On a phone, forward the port with `adb reverse tcp:3001 tcp:3001`, or use your computer's LAN address with a backend that listens on the network: the example's does only when it is started with `LISTEN_HOST=0.0.0.0`. Plain `http` also needs `android:usesCleartextTraffic="true"` during development. |
 | The agent stops hearing the user in the background | The call service is not running: `callNotification` is `null`, or the service was refused because the call started while the app was in the background. |
 | No call notification | The app does not hold `POST_NOTIFICATIONS`. The service still runs. |
 | The call ends when the phone rotates or the screen turns off | The `Conversation` is held by the Activity and closed in `onDestroy`. Hold it in a ViewModel. |
+| A call never starts when the phone rotates right after the tap, or its failure is not shown | The request to your backend runs in the Activity's scope and is cancelled with the Activity. Make it, and call `startSession`, in the ViewModel's scope, as in the [quick start](#quick-start). |

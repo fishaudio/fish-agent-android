@@ -106,9 +106,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
+      # And the app that stands for any other app on the device in the tests.
       - name: Build the example, debug and minified release
         working-directory: example
-        run: ./gradlew :app:assembleDebug :app:assembleRelease -PfishAgent.automation=true
+        run: ./gradlew :app:assembleDebug :app:assembleRelease :other-app:assembleDebug -PfishAgent.automation=true
 
       - name: Let the emulator use KVM
         run: |

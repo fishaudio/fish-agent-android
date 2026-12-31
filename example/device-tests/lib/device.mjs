@@ -8,6 +8,8 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 
 export const APP = "com.fishaudio.agent.example";
+/** Stands for any other app on the device (device-tests/other-app). */
+export const OTHER_APP = "com.fishaudio.agent.example.otherapp";
 /** The machine running the tests, as an emulator reaches it. */
 export const HOST_FROM_DEVICE = "10.0.2.2";
 
@@ -16,6 +18,7 @@ const OUTPUT_DIR = fileURLToPath(new URL("../build", import.meta.url));
 export const DEBUG_APK = `${EXAMPLE_DIR}app/build/outputs/apk/debug/app-debug.apk`;
 /** Built with -PfishAgent.automation=true, or the app ignores the commands. */
 export const RELEASE_APK = `${EXAMPLE_DIR}app/build/outputs/apk/release/app-release.apk`;
+export const OTHER_APK = `${EXAMPLE_DIR}device-tests/other-app/build/outputs/apk/debug/other-app-debug.apk`;
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -55,8 +58,8 @@ export async function poll(what, check, { timeoutMs = 15_000, everyMs = 500 } = 
  * since a streamed install often never returns on an Android 7 emulator, and
  * with a time limit and more than one try all the same.
  */
-export async function install(apk) {
-  await adb("uninstall", APP).catch(() => {});
+export async function install(apk, app = APP) {
+  await adb("uninstall", app).catch(() => {});
   for (let attempt = 1; ; attempt++) {
     try {
       await run("adb", ["install", "--no-streaming", "-g", apk], { timeout: 90_000 });
@@ -73,20 +76,30 @@ export async function pid() {
   return out.trim() || null;
 }
 
-/**
- * Starts the app. With `mutedSpeechDetection` it starts in a new process,
- * since the app decides that once, when its screen is first created.
- */
-export async function launch({ mutedSpeechDetection = false } = {}) {
-  if (mutedSpeechDetection) await shell(`am force-stop ${APP}`);
-  const extra = mutedSpeechDetection ? " --es muted-speech-detection on" : "";
-  await shell(`am start -W -n ${APP}/.MainActivity${extra}`);
+/** Starts the app, or brings it to the front. */
+export async function launch() {
+  await shell(`am start -W -n ${APP}/.MainActivity`);
 }
 
-/** One of the app's scripted commands (see "Scripted checks" in the example's README). */
+const commandExtras = (cmd, text) => `--es cmd ${cmd}` + (text === undefined ? "" : ` --es text ${quote(text)}`);
+
+/**
+ * One of the app's scripted commands (see "Scripted checks" in the example's
+ * README). It goes to the Activity that Android lets only adb start.
+ */
 export async function command(cmd, text) {
-  const extra = text === undefined ? "" : ` --es text ${quote(text)}`;
-  await shell(`am start -n ${APP}/.MainActivity --es cmd ${cmd}${extra}`);
+  await shell(`am start -n ${APP}/.CommandActivity ${commandExtras(cmd, text)}`);
+}
+
+/** Has the other app send the same command, the two ways an app could try. */
+export async function commandFromOtherApp(cmd, text) {
+  await shell(`am start -n ${OTHER_APP}/.SendActivity ${commandExtras(cmd, text)}`);
+}
+
+/** Turns the screen on its side or back upright. Android makes the app's Activity anew each time. */
+export async function rotate(onItsSide) {
+  await shell("settings put system accelerometer_rotation 0");
+  await shell(`settings put system user_rotation ${onItsSide ? 1 : 0}`);
 }
 
 export async function pressHome() {
@@ -154,7 +167,7 @@ export async function noCallService({ timeoutMs = 15_000 } = {}) {
 
 // ---- the app's log ----
 
-const LOG_FILTER = ["FishExample:V", "FishAgent:V", "AndroidRuntime:E", "ActivityManager:W", "*:S"];
+const LOG_FILTER = ["FishExample:V", "FishOtherApp:V", "FishAgent:V", "AndroidRuntime:E", "ActivityManager:W", "*:S"];
 const LOG_LINE = /^\S+\s+\S+\s+\d+\s+\d+\s+[VDIWEF]\s+(\S+?)\s*: (.*)$/;
 
 /**
@@ -165,6 +178,8 @@ const LOG_LINE = /^\S+\s+\S+\s+\d+\s+\d+\s+[VDIWEF]\s+(\S+?)\s*: (.*)$/;
 export class Logcat {
   /** The example's lines, without the logcat prefix. */
   events = [];
+  /** The other app's lines. */
+  otherApp = [];
   #raw = [];
   #child = null;
   #wake = () => {};
@@ -177,6 +192,7 @@ export class Logcat {
       this.#raw.push(line);
       const match = LOG_LINE.exec(line);
       if (match?.[1] === "FishExample") this.events.push(match[2]);
+      if (match?.[1] === "FishOtherApp") this.otherApp.push(match[2]);
       this.#wake();
     });
   }
