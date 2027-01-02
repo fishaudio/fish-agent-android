@@ -78,6 +78,6 @@ android {
 }
 
 dependencies {
-    implementation("com.fishaudio.agent:agent-android-core:1.1.0")
+    implementation("com.fishaudio.agent:agent-android-core:1.2.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 }
