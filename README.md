@@ -26,7 +26,7 @@ Then add the SDK to your app module:
 
 ```kotlin
 dependencies {
-    implementation("com.fishaudio.agent:agent-android-core:1.1.0")
+    implementation("com.fishaudio.agent:agent-android-core:1.2.0")
 }
 ```
 
@@ -80,7 +80,7 @@ Do not ship an API key inside an app.
 This SDK:
 
 - **Guide:** [Android SDK](https://docs.fish.audio/agents/deploy/android) on docs.fish.audio.
-- **Guide in this repository:** [`docs/android.md`](docs/android.md). It follows `main`, so it can describe what the release above does not have yet. The guide as it was for that release is [at its tag](https://github.com/fishaudio/fish-agent-android/blob/1.1.0/docs/android.md). What has not been checked on a phone yet is under [Limitations](docs/android.md#limitations).
+- **Guide in this repository:** [`docs/android.md`](docs/android.md). It follows `main`, so it can describe what the release above does not have yet. The guide as it was for that release is [at its tag](https://github.com/fishaudio/fish-agent-android/blob/1.2.0/docs/android.md). What has not been checked on a phone yet is under [Limitations](docs/android.md#limitations).
 - **Example app:** [`example`](example). It makes a call and puts everything the SDK offers on the screen.
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md). What it lists under *Unreleased* is on `main` only.
 
